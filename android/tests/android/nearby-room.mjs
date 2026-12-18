@@ -7,7 +7,6 @@ const [apk, hostSerial, ...guestSerials] = process.argv.slice(2);
 const adbBinary = process.env.ADB || "adb";
 const syntheticCameras = process.env.CASTCORDER_QA_SYNTHETIC_CAMERAS === "1";
 const requestedOnlineMode = process.env.CASTCORDER_QA_ONLINE;
-const expectedMediaPath = process.env.CASTCORDER_QA_MEDIA_PATH || "auto";
 const appId = "com.bayfitt.castcorder";
 const appOrigin = "https://appassets.androidplatform.net";
 
@@ -155,22 +154,16 @@ export class WebPage {
   }
 
   wireGuardPeers() {
-    return this.evaluate((expectedPath) => {
+    return this.evaluate(() => {
       const status = JSON.parse(window.RoomNative.call(JSON.stringify({op: "media_status"})));
       if (status.ok === false && status.error === "Native room state is busy or unavailable") {
         return 0;
       }
-      if (!status.ok || status.transport !== "wireguard" || typeof status.relay !== "boolean") {
-        throw new Error("Native media transport must use WireGuard");
+      if (!status.ok || status.transport !== 'wireguard' || status.relay !== false) {
+        throw new Error("Native media transport must be direct WireGuard");
       }
-      return status.links.filter(({ ready, path, sent, received, relaySent, relayReceived }) => {
-        if (!ready || sent <= 0 || received <= 0) return false;
-        if (path === "derp") {
-          return expectedPath !== "direct" && status.relay && relaySent > 0 && relayReceived > 0;
-        }
-        return expectedPath !== "derp" && (path === "direct" || (path === undefined && !status.relay));
-      }).length;
-    }, expectedMediaPath);
+      return status.links.filter(({ ready, sent, received }) => ready && sent > 0 && received > 0).length;
+    });
   }
 
   async observePeers() {

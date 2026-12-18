@@ -118,7 +118,8 @@ test('microphone picker keeps Android IDs, exposes ambiguous room inputs, and re
   assert.equal(recordingPreferences().webMicId, 'room-2');
 
   const formatSelect = document.getElementById('recording-format');
-  assert.deepEqual(formatSelect.children.map(({ value }) => value), ['hevc', 'h264']);
+  assert.deepEqual(formatSelect.children.map(({ value }) => value), ['h264', 'hevc']);
+  assert.equal(recordingPreferences().codec, 'h264');
   formatSelect.value = 'hevc';
   formatSelect.dispatch('change');
   const fpsSelect = document.getElementById('recording-fps');

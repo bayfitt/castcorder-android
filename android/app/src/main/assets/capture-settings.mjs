@@ -1,8 +1,8 @@
 const key = 'castcorder.capture-settings.v1';
 const $ = (id) => document.getElementById(id);
 const defaultBitrates = [2000000, 4000000, 6000000, 8000000];
-const codecNames = { h264: 'H.264 + AAC · MP4', hevc: 'HEVC + AAC · MP4', av1: 'AV1 + AAC · MP4' };
-const codecPreference = ['av1', 'hevc', 'h264'];
+const codecNames = { h264: 'H.264 + AAC · MP4 (compatible)', hevc: 'HEVC + AAC · MP4', av1: 'AV1 + AAC · MP4' };
+const codecPreference = ['h264', 'hevc', 'av1'];
 const defaultCameras = [
   { id: 'front', label: 'Front camera', facing: 'front', zoomMin: 1, zoomMax: 1, exposureMin: 0, exposureMax: 0 },
   { id: 'back', label: 'Rear camera', facing: 'back', zoomMin: 1, zoomMax: 1, exposureMin: 0, exposureMax: 0 },

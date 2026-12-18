@@ -2,11 +2,13 @@
 <resources>
     <style name="CastcorderTheme" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">@color/fruit_lime</item>
-        <item name="android:windowBackground">@color/amoled_black</item>
+        <item name="android:colorAccent">@color/castcorder_accent</item>
+        <item name="android:windowBackground">@color/castcorder_background</item>
+        <item name="android:colorBackgroundFloating">@color/castcorder_surface</item>
+        <item name="android:textColorSecondary">@color/text_secondary</item>
         <item name="android:forceDarkAllowed">false</item>
-        <item name="android:statusBarColor">@color/amoled_black</item>
-        <item name="android:navigationBarColor">@color/amoled_black</item>
+        <item name="android:statusBarColor">@color/castcorder_background</item>
+        <item name="android:navigationBarColor">@color/castcorder_background</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
         <item name="android:windowActionModeOverlay">true</item>

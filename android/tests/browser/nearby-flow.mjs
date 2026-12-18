@@ -172,9 +172,9 @@ async function start(role) {
 
 try {
   const [host, ...guests] = await Promise.all(roles.map(start));
-  await until("AMOLED theme and fruit mark", () => host.evaluate(() => {
+  await until("Deep purple theme and camera mark", () => host.evaluate(() => {
     const mark = document.querySelector('.brand-mark img');
-    return getComputedStyle(document.body).backgroundColor === 'rgb(0, 0, 0)' && mark?.naturalWidth > 0;
+    return getComputedStyle(document.body).backgroundColor === 'rgb(5, 1, 9)' && mark?.naturalWidth > 0;
   }));
   if (process.env.CASTCORDER_QA_PREVIEW) {
     const { data } = await host.request("Page.captureScreenshot", { format: "png" });

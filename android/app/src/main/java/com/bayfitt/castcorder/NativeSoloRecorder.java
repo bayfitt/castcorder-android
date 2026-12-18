@@ -52,6 +52,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -87,7 +88,7 @@ public final class NativeSoloRecorder implements AutoCloseable {
     static final int DEFAULT_FRAME_RATE_FPS = TARGET_FPS;
     private static final int PREVIEW_WIDTH = 320;
     private static final int PREVIEW_HEIGHT = 240;
-    private static final long PREVIEW_INTERVAL_MS = 250;
+    private static final long PREVIEW_INTERVAL_MS = 50;
     static final String VIDEO_CODEC_H264 = "h264";
     static final String VIDEO_CODEC_HEVC = "hevc";
     static final int DEFAULT_VIDEO_BITRATE_BPS = 4_000_000;
@@ -106,6 +107,8 @@ public final class NativeSoloRecorder implements AutoCloseable {
     private final HandlerThread previewThread;
     private final Handler previewHandler;
     private final AtomicBoolean closed = new AtomicBoolean(false);
+    private final AtomicBoolean previewDeliveryScheduled = new AtomicBoolean(false);
+    private final AtomicReference<PreviewFrame> pendingPreviewFrame = new AtomicReference<>();
 
     private volatile boolean previewEnabled = true;
     private volatile long generation;
@@ -137,7 +140,10 @@ public final class NativeSoloRecorder implements AutoCloseable {
     private ImageReader imageReader;
     private boolean previewInSession;
     private boolean previewFallbackUsed;
-    private long lastPreviewTimeMs;
+    private volatile long lastPreviewTimeMs;
+    private byte[] previewNv21Buffer;
+    private final PreviewByteArrayOutputStream previewJpegBytes =
+        new PreviewByteArrayOutputStream(24 * 1024);
     private String activeVideoCodec = VIDEO_CODEC_H264;
     private int activeVideoBitrateBps = DEFAULT_VIDEO_BITRATE_BPS;
     private int requestedFrameRateFps = DEFAULT_FRAME_RATE_FPS;
@@ -278,11 +284,10 @@ public final class NativeSoloRecorder implements AutoCloseable {
                     microphones.put(microphone);
                 }
             }
-            if (cameraSupportsHevc && hevcBitrates.length > 0) codecs.put(VIDEO_CODEC_HEVC);
             codecs.put(VIDEO_CODEC_H264);
+            if (cameraSupportsHevc && hevcBitrates.length > 0) codecs.put(VIDEO_CODEC_HEVC);
             result.put("videoCodecs", codecs);
-            result.put("defaultVideoCodec", cameraSupportsHevc && hevcBitrates.length > 0
-                ? VIDEO_CODEC_HEVC : VIDEO_CODEC_H264);
+            result.put("defaultVideoCodec", VIDEO_CODEC_H264);
             result.put("videoBitratesBps", toJsonArray(h264Bitrates));
             result.put("videoBitratesByCodec", bitratesByCodec);
             result.put("audioCodec", "aac");
@@ -316,6 +321,7 @@ public final class NativeSoloRecorder implements AutoCloseable {
     public void setPreviewEnabled(boolean enabled) {
         previewEnabled = enabled;
         if (enabled) lastPreviewTimeMs = 0L;
+        else pendingPreviewFrame.set(null);
     }
 
     int effectiveFrameRateFps() {
@@ -345,6 +351,7 @@ public final class NativeSoloRecorder implements AutoCloseable {
     @Override
     public void close() {
         if (!closed.compareAndSet(false, true)) return;
+        pendingPreviewFrame.set(null);
         cameraHandler.post(() -> {
             if (state == STATE_RECORDING) {
                 finishRecording(generation, false);
@@ -610,7 +617,7 @@ public final class NativeSoloRecorder implements AutoCloseable {
         recorder.setAudioSamplingRate(44_100);
         recorder.setAudioChannels(1);
         recorder.setAudioEncodingBitRate(AUDIO_BITRATE_BPS);
-        AudioDeviceInfo preferredMicrophone = findInputDevice(preferredMicrophoneId);
+        AudioDeviceInfo preferredMicrophone = findInputDevice(appContext, preferredMicrophoneId);
         if (preferredMicrophone != null) {
             try { recorder.setPreferredDevice(preferredMicrophone); } catch (RuntimeException ignored) {}
         }
@@ -897,22 +904,22 @@ public final class NativeSoloRecorder implements AutoCloseable {
     private void onPreviewImage(ImageReader reader) {
         Image image = null;
         try {
+            if (reader != imageReader) return;
             image = reader.acquireLatestImage();
             if (image == null) return;
             if (!previewEnabled || closed.get() || state != STATE_RECORDING) return;
+            final long currentGeneration = generation;
             long now = SystemClock.elapsedRealtime();
             if (now - lastPreviewTimeMs < PREVIEW_INTERVAL_MS) return;
             lastPreviewTimeMs = now;
             final String jpeg = encodePreview(image);
             if (jpeg == null || jpeg.isEmpty()) return;
+            if (!previewEnabled || closed.get() || state != STATE_RECORDING
+                || generation != currentGeneration) return;
             final int rotation = rotationDegrees;
             final boolean front = frontFacing;
-            final long currentGeneration = generation;
-            mainHandler.post(() -> {
-                if (!closed.get() && previewEnabled && generation == currentGeneration) {
-                    listener.onPreview(jpeg, rotation, front);
-                }
-            });
+            pendingPreviewFrame.set(new PreviewFrame(jpeg, rotation, front, currentGeneration));
+            schedulePreviewDelivery();
         } catch (RuntimeException ignored) {
             // Preview is best-effort; an image conversion failure must not interrupt recording.
         } finally {
@@ -924,6 +931,8 @@ public final class NativeSoloRecorder implements AutoCloseable {
         int width = image.getWidth();
         int height = image.getHeight();
         if ((width & 1) != 0 || (height & 1) != 0 || image.getPlanes().length < 3) return null;
+        long requiredBytes = (long) width * height * 3 / 2;
+        if (requiredBytes <= 0 || requiredBytes > Integer.MAX_VALUE) return null;
         Image.Plane[] planes = image.getPlanes();
         ByteBuffer yBuffer = planes[0].getBuffer();
         ByteBuffer uBuffer = planes[1].getBuffer();
@@ -934,7 +943,11 @@ public final class NativeSoloRecorder implements AutoCloseable {
         int uPixelStride = planes[1].getPixelStride();
         int vRowStride = planes[2].getRowStride();
         int vPixelStride = planes[2].getPixelStride();
-        byte[] nv21 = new byte[width * height * 3 / 2];
+        int nv21Length = (int) requiredBytes;
+        if (previewNv21Buffer == null || previewNv21Buffer.length != nv21Length) {
+            previewNv21Buffer = new byte[nv21Length];
+        }
+        byte[] nv21 = previewNv21Buffer;
         int out = 0;
         for (int row = 0; row < height; row++) {
             int sourceRow = row * yRowStride;
@@ -950,10 +963,55 @@ public final class NativeSoloRecorder implements AutoCloseable {
                 nv21[out++] = uBuffer.get(uRow + col * uPixelStride);
             }
         }
-        ByteArrayOutputStream jpegBytes = new ByteArrayOutputStream(24 * 1024);
+        previewJpegBytes.reset();
         YuvImage yuv = new YuvImage(nv21, ImageFormat.NV21, width, height, null);
-        if (!yuv.compressToJpeg(new Rect(0, 0, width, height), 52, jpegBytes)) return null;
-        return Base64.encodeToString(jpegBytes.toByteArray(), Base64.NO_WRAP);
+        if (!yuv.compressToJpeg(new Rect(0, 0, width, height), 52, previewJpegBytes)) return null;
+        return Base64.encodeToString(previewJpegBytes.buffer(), 0, previewJpegBytes.size(), Base64.NO_WRAP);
+    }
+
+    private void schedulePreviewDelivery() {
+        if (!previewDeliveryScheduled.compareAndSet(false, true)) return;
+        if (!mainHandler.post(this::deliverPendingPreview)) {
+            previewDeliveryScheduled.set(false);
+            pendingPreviewFrame.set(null);
+        }
+    }
+
+    private void deliverPendingPreview() {
+        PreviewFrame frame = pendingPreviewFrame.getAndSet(null);
+        try {
+            if (frame != null && !closed.get() && previewEnabled && state == STATE_RECORDING
+                && generation == frame.generation) {
+                listener.onPreview(frame.jpeg, frame.rotationDegrees, frame.frontFacing);
+            }
+        } finally {
+            previewDeliveryScheduled.set(false);
+            if (pendingPreviewFrame.get() != null) schedulePreviewDelivery();
+        }
+    }
+
+    private static final class PreviewFrame {
+        final String jpeg;
+        final int rotationDegrees;
+        final boolean frontFacing;
+        final long generation;
+
+        PreviewFrame(String jpeg, int rotationDegrees, boolean frontFacing, long generation) {
+            this.jpeg = jpeg;
+            this.rotationDegrees = rotationDegrees;
+            this.frontFacing = frontFacing;
+            this.generation = generation;
+        }
+    }
+
+    private static final class PreviewByteArrayOutputStream extends ByteArrayOutputStream {
+        PreviewByteArrayOutputStream(int size) {
+            super(size);
+        }
+
+        byte[] buffer() {
+            return buf;
+        }
     }
 
     private Uri createPendingVideo(String name) {
@@ -1197,9 +1255,9 @@ public final class NativeSoloRecorder implements AutoCloseable {
         }
     }
 
-    private AudioDeviceInfo findInputDevice(int deviceId) {
+    static AudioDeviceInfo findInputDevice(Context context, int deviceId) {
         if (deviceId < 0) return null;
-        AudioManager manager = appContext.getSystemService(AudioManager.class);
+        AudioManager manager = context.getSystemService(AudioManager.class);
         if (manager == null) return null;
         try {
             for (AudioDeviceInfo device : manager.getDevices(AudioManager.GET_DEVICES_INPUTS)) {

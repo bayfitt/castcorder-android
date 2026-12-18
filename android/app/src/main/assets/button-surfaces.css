@@ -1,0 +1,318 @@
+/* SPDX-License-Identifier: 0BSD */
+
+:root {
+  --control-face: linear-gradient(173deg, #271535, #1b0b29 47%, #15081e);
+  --control-raised: inset 0 1px 2px #d9aafe24, inset 0 -3px 0 #10061a,
+    0 3px 4px #0500088c;
+  --control-recessed: inset 0 4px 8px #050008bd, inset 0 -1px 1px #d9aafe33;
+}
+
+.panel {
+  background: var(--bg);
+  box-shadow: inset 0 1px #bc85fa14;
+}
+
+.status-banner,
+.connection-pill,
+.take-state {
+  box-shadow: inset 0 2px 4px #050008a8, inset 0 -1px #ad86df20;
+}
+
+.text-input {
+  border-color: transparent;
+  background: var(--well);
+  caret-color: var(--focus);
+  box-shadow: var(--control-recessed);
+}
+
+.text-input:focus {
+  border-color: var(--focus);
+  box-shadow: var(--control-recessed);
+}
+
+.button,
+.icon-button,
+.file-action {
+  --control-image: var(--released-art, url("./real-controls/radio.webp"));
+  --icon-size: 34px;
+  min-width: 44px;
+  min-height: 46px;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.button::before,
+.icon-button::before,
+.file-action::before {
+  content: "";
+  width: var(--icon-size);
+  height: var(--icon-size);
+  flex: 0 0 var(--icon-size);
+  background: var(--control-image) center / contain no-repeat;
+}
+
+.button:focus-visible,
+.icon-button:focus-visible,
+.file-action:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+
+.button:not(:disabled):active,
+.icon-button:not(:disabled):active,
+.file-action:not(:disabled):active {
+  --control-image: var(--pressed-art, url("./real-controls/radio-pressed.webp"));
+}
+
+.button:disabled,
+.icon-button:disabled,
+.file-action:disabled {
+  color: var(--inactive);
+  cursor: not-allowed;
+}
+
+.mode-option-local {
+  color: var(--inactive);
+  border-color: var(--line);
+  background: var(--well);
+  box-shadow: var(--control-recessed);
+  cursor: not-allowed;
+}
+
+.button:disabled::before,
+.icon-button:disabled::before,
+.file-action:disabled::before {
+  opacity: .66;
+}
+
+.mode-option-local span {
+  color: inherit;
+}
+
+.control-label {
+  min-width: 0;
+}
+
+body[data-control-labels="off"] .control-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+
+.label-setting {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  min-height: 48px;
+  padding: 7px 12px;
+  border-radius: 12px;
+  background: var(--control-face);
+  box-shadow: var(--control-raised);
+  color: var(--text);
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.label-setting input {
+  width: 21px;
+  height: 21px;
+  margin: 0;
+  accent-color: var(--focus);
+}
+
+.label-setting:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.label-setting:active {
+  background: var(--well);
+  box-shadow: var(--control-recessed);
+}
+
+.record-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 16px;
+}
+
+.record-actions .button-record {
+  --icon-size: clamp(84px, 27vw, 124px);
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  padding: 0 8px 8px;
+  font-size: 16px;
+}
+
+.room-profile-action,
+.camera-preview-button,
+.file-action,
+.video-stage__back,
+.video-stage__pip {
+  --icon-size: 29px;
+}
+
+#open-settings {
+  --icon-size: 27px;
+  padding-inline: 7px;
+  white-space: nowrap;
+}
+
+.topbar h1 {
+  font-size: clamp(17px, 5.1vw, 22px);
+  white-space: nowrap;
+}
+
+.topbar .connection-pill {
+  padding-inline: 7px;
+  font-size: 10px;
+  letter-spacing: 0;
+}
+
+.room-profile-action {
+  min-height: 44px;
+}
+
+.room-profile-add-row,
+.join-controls {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.room-profile-add-row .button,
+.join-controls .button {
+  padding-inline: 10px;
+}
+
+.camera-preview-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  left: 6px;
+}
+
+.camera-preview-button {
+  display: flex;
+  width: auto;
+  min-height: 44px;
+  padding: 5px 7px;
+  background: #050109d9;
+}
+
+.file-action {
+  min-width: 44px;
+}
+
+.video-stage__back,
+.video-stage__pip {
+  flex: none;
+}
+
+@media (max-width: 405px) {
+  .brand-mark { width: 39px; height: 39px; }
+  .video-grid > .local-card { min-height: 134px; }
+}
+
+@media (max-width: 379px) {
+  .connection-pill::before { display: none; }
+}
+
+@media (max-width: 340px) {
+  .topbar { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .topbar .connection-pill { grid-column: 2; grid-row: 2; justify-self: start; margin: 0; }
+  #open-settings { grid-column: 3; grid-row: 1; }
+}
+
+[data-icon="alert"] {
+  --released-art: url("./real-controls/alert.webp");
+  --pressed-art: url("./real-controls/alert-pressed.webp");
+}
+[data-icon="back"] {
+  --released-art: url("./real-controls/back.webp");
+  --pressed-art: url("./real-controls/back-pressed.webp");
+}
+[data-icon="camera"] {
+  --released-art: url("./real-controls/camera.webp");
+  --pressed-art: url("./real-controls/camera-pressed.webp");
+}
+[data-icon="check"] {
+  --released-art: url("./real-controls/check.webp");
+  --pressed-art: url("./real-controls/check-pressed.webp");
+}
+[data-icon="copy"] {
+  --released-art: url("./real-controls/copy.webp");
+  --pressed-art: url("./real-controls/copy-pressed.webp");
+}
+[data-icon="delete"] {
+  --released-art: url("./real-controls/delete.webp");
+  --pressed-art: url("./real-controls/delete-pressed.webp");
+}
+[data-icon="edit"] {
+  --released-art: url("./real-controls/edit.webp");
+  --pressed-art: url("./real-controls/edit-pressed.webp");
+}
+[data-icon="eye"] {
+  --released-art: url("./real-controls/eye.webp");
+  --pressed-art: url("./real-controls/eye-pressed.webp");
+}
+[data-icon="folder"] {
+  --released-art: url("./real-controls/folder.webp");
+  --pressed-art: url("./real-controls/folder-pressed.webp");
+}
+[data-icon="leave"] {
+  --released-art: url("./real-controls/leave.webp");
+  --pressed-art: url("./real-controls/leave-pressed.webp");
+}
+[data-icon="microphone"] {
+  --released-art: url("./real-controls/microphone.webp");
+  --pressed-art: url("./real-controls/microphone-pressed.webp");
+}
+[data-icon="people"] {
+  --released-art: url("./real-controls/people.webp");
+  --pressed-art: url("./real-controls/people-pressed.webp");
+}
+[data-icon="pip"] {
+  --released-art: url("./real-controls/pip.webp");
+  --pressed-art: url("./real-controls/pip-pressed.webp");
+}
+[data-icon="play"] {
+  --released-art: url("./real-controls/play.webp");
+  --pressed-art: url("./real-controls/play-pressed.webp");
+}
+[data-icon="plus"] {
+  --released-art: url("./real-controls/plus.webp");
+  --pressed-art: url("./real-controls/plus-pressed.webp");
+}
+[data-icon="host"],
+[data-icon="radio"] {
+  --released-art: url("./real-controls/radio.webp");
+  --pressed-art: url("./real-controls/radio-pressed.webp");
+}
+[data-icon="receive"] {
+  --released-art: url("./real-controls/receive.webp");
+  --pressed-art: url("./real-controls/receive-pressed.webp");
+}
+[data-icon="right"] {
+  --released-art: url("./real-controls/right.webp");
+  --pressed-art: url("./real-controls/right-pressed.webp");
+}
+[data-icon="save"] {
+  --released-art: url("./real-controls/save.webp");
+  --pressed-art: url("./real-controls/save-pressed.webp");
+}
+[data-icon="settings"] {
+  --released-art: url("./real-controls/settings.webp");
+  --pressed-art: url("./real-controls/settings-pressed.webp");
+}
+[data-icon="stop"] {
+  --released-art: url("./real-controls/stop.webp");
+  --pressed-art: url("./real-controls/stop-pressed.webp");
+}

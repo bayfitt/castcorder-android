@@ -12,7 +12,7 @@ use snow::TransportState;
 
 use crate::{
     configure_tcp, negotiate_control, nostr::{NostrSocket, Role}, relay::RelaySocket,
-    tor::{TorClient, TorHost}, ControlSource, ControlStream, Result, RoomCode, SharedMediaRelay,
+    tor::{TorClient, TorHost}, ControlSource, ControlStream, Result, RoomCode,
 };
 
 const RETRY: Duration = Duration::from_secs(4);
@@ -54,7 +54,6 @@ impl Route {
 pub(crate) struct GuestSignaling {
     private_node: Key,
     derp: Option<RelaySocket>,
-    media_relay: SharedMediaRelay,
     nostr: Option<NostrSocket>,
     tor: Option<TorClient>,
     tor_dir: Option<PathBuf>,
@@ -63,19 +62,7 @@ pub(crate) struct GuestSignaling {
 
 impl GuestSignaling {
     pub(crate) fn new(private_node: Key, tor_dir: Option<PathBuf>) -> Self {
-        Self {
-            private_node,
-            derp: None,
-            media_relay: SharedMediaRelay::default(),
-            nostr: None,
-            tor: None,
-            tor_dir,
-            preferred: Route::Derp,
-        }
-    }
-
-    pub(crate) fn media_relay(&self) -> SharedMediaRelay {
-        self.media_relay.clone()
+        Self { private_node, derp: None, nostr: None, tor: None, tor_dir, preferred: Route::Derp }
     }
 
     pub(crate) fn open(
@@ -120,15 +107,7 @@ impl GuestSignaling {
             Route::Derp => {
                 let Some(url) = code.relay.as_deref() else { return Ok(None) };
                 if self.derp.as_ref().is_none_or(|socket| !socket.is_open()) {
-                    self.derp = None;
-                    if let Ok(mut relay) = self.media_relay.lock() {
-                        *relay = None;
-                    }
-                    let socket = RelaySocket::new(url, self.private_node)?;
-                    if let Ok(mut relay) = self.media_relay.lock() {
-                        *relay = Some(socket.media_handle());
-                    }
-                    self.derp = Some(socket);
+                    self.derp = Some(RelaySocket::new(url, self.private_node)?);
                 }
                 let socket = self.derp.as_ref().expect("DERP connected");
                 Ok(Some(Box::new(socket.dial(code.host_node)?)))
@@ -203,15 +182,14 @@ impl<T: Send + 'static> Connector<T> {
 
 pub(crate) struct HostSignaling {
     derp: Connector<RelaySocket>,
-    media_relay: SharedMediaRelay,
     nostr: Connector<NostrSocket>,
     tor: Option<TorHost>,
     private_node: Key,
 }
 
 impl HostSignaling {
-    pub(crate) fn new(private_node: Key, tor: Option<TorHost>, media_relay: SharedMediaRelay) -> Self {
-        Self { derp: Connector::new(), media_relay, nostr: Connector::new(), tor, private_node }
+    pub(crate) fn new(private_node: Key, tor: Option<TorHost>) -> Self {
+        Self { derp: Connector::new(), nostr: Connector::new(), tor, private_node }
     }
 
     pub(crate) fn accept(&mut self, code: &RoomCode) -> Option<(Box<dyn ControlStream>, ControlSource)> {
@@ -225,9 +203,6 @@ impl HostSignaling {
             let private_node = self.private_node;
             self.derp.poll(move || RelaySocket::new(&url, private_node))
         });
-        if let Ok(mut relay) = self.media_relay.lock() {
-            *relay = derp.map(RelaySocket::media_handle);
-        }
         let nostr = code.fallbacks.nostr.clone().and_then(|url| {
             let admission = code.admission;
             self.nostr.poll(move || NostrSocket::new(&url, &admission, Role::Host))

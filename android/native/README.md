@@ -22,10 +22,9 @@ their recording. Presence and room state stay in memory.
 
 Each phone starts its own WireGuard links using `wg-link::room::RoomLink`
 with routes from the signed roster. WebView sends its WebRTC datagrams to a
-UDP endpoint on the same phone. The Rust link tries direct UDP to the intended
-peer first. Across networks rooms can send the encrypted WireGuard datagrams
-through DERP when the direct route fails. Host control requests carry signaling
-and room state. An authenticated link keeps its original peer key
+UDP endpoint on the same phone. The Rust link then sends those datagrams
+directly to the intended peer phone. Host control requests carry only
+signaling and room state. An authenticated link keeps its original peer key
 and endpoint until the participating apps close the session, even after fresh
 coordinator announcements stop.
 
@@ -65,6 +64,7 @@ with no arguments. It reads one JSON request per stdin line and writes and
 flushes one response per line. Keeping the process open keeps the local room
 state alive. The runner uses the same control engine as the JNI library.
 
-The runtime uses the vendored Headscale Mini `control-proto` and `wg-link`
-crates. Cargo resolves their dependencies using the native crate’s lockfile. The Android build produces
+The runtime dependency closure loads Headscale Mini `control-proto`,
+`peer-wire` and `wg-link` from the sibling checkout and resolves their Cargo
+dependencies from the native crate's lockfile. The Android build produces
 `libcastcorder_native.so` for each selected ABI.

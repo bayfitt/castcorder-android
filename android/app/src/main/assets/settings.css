@@ -1,31 +1,32 @@
 .settings-dialog, .action-dialog, .recording-preview-dialog {
   width: min(100% - 28px, 38rem);
+  max-height: calc(100vh - 20px);
   max-height: calc(100dvh - 20px);
   margin: auto;
   padding: 14px;
   overflow: auto;
   border: 1px solid var(--line);
   border-radius: 18px;
-  background: #000;
+  background: var(--bg);
   color: var(--text);
 }
 .settings-dialog::backdrop, .action-dialog::backdrop, .recording-preview-dialog::backdrop { background: #000b; }
 .settings-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .settings-header h2 { min-width: 0; overflow-wrap: anywhere; }
 .settings-section { box-shadow: none; }
-.settings-section :is(h2, select, details, .range-setting) { margin-bottom: 10px; }
+.settings-section h2,
+.settings-section select,
+.settings-section details,
+.settings-section .range-setting { margin-bottom: 10px; }
 .settings-section select { appearance: auto; }
+.update-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.update-status { color: var(--muted); margin-top: 6px; font-size: 13px; }
 .settings-section output { color: var(--cyan); }
-.app-update-version { display: flex; justify-content: space-between; gap: 12px; margin: 0 0 10px; color: var(--muted); }
-.app-update-version strong { color: var(--cyan); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.app-update-status { line-height: 1.5; }
 .camera-preview-actions { position: absolute; z-index: 1; top: 6px; right: 6px; display: flex; gap: 5px; }
-.camera-preview-button { display: grid; place-items: center; width: 44px; min-height: 44px; padding: 0; background: #000d; }
-.camera-preview-button::before { width: 22px; height: 22px; }
 .video-stage__focus #focus-local-camera,
 .video-stage__filmstrip .camera-preview-actions,
 [data-android-pip] .camera-preview-actions { display: none; }
-.camera-settings-dialog { position: fixed; inset: auto 0 max(8px, env(safe-area-inset-bottom)); max-height: 58dvh; }
+.camera-settings-dialog { position: fixed; top: auto; right: 0; bottom: 8px; left: 0; max-height: 58vh; inset: auto 0 max(8px, env(safe-area-inset-bottom)); max-height: 58dvh; }
 .camera-settings-dialog::backdrop { background: #0006; }
 .camera-settings-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 8px 12px; }
 .camera-settings-fields .text-input { appearance: auto; }
@@ -33,24 +34,24 @@
 .camera-format-field { grid-column: 1 / -1; }
 .estimate { margin: 8px 0; font-weight: 700; font-size: .92rem; color: var(--cyan); }
 .range-setting label { display: flex; justify-content: space-between; margin-bottom: 6px; font-size: .85rem; }
-.range-setting input { width: 100%; accent-color: var(--mint-border); }
+.range-setting input { width: 100%; accent-color: var(--focus); }
 .format-comparison summary { cursor: pointer; padding: 6px 0; font-size: .9rem; }
 .format-samples { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 9px; }
 .format-samples figure { min-width: 0; margin: 0; }
 .format-samples img { display: block; width: 100%; aspect-ratio: 16 / 9; border: 1px solid var(--line); border-radius: 8px; }
 .format-samples figcaption { margin-top: 3px; color: var(--muted); font-size: .78rem; }
-.dialog-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+.dialog-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 12px; }
 .dialog-actions .leave-button { width: auto; margin: 0; }
 .action-dialog p { margin-top: 9px; }
 .recording-preview-dialog { width: min(100% - 16px, 60rem); }
-.recording-preview-dialog video { display: block; width: 100%; max-height: calc(100dvh - 98px); margin-top: 12px; }
+.recording-preview-dialog video { display: block; width: 100%; max-height: calc(100vh - 98px); max-height: calc(100dvh - 98px); margin-top: 12px; }
 .file-row[data-playable="true"] { cursor: pointer; }
-.file-row:focus-visible { outline: 2px solid var(--mint-border); outline-offset: 2px; }
-.file-row[data-playable="true"] .file-name { background-image: var(--cc-icon-play, url("./fruit/right.png")); }
+.file-row:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.file-row[data-playable="true"] .file-name { background-image: url("./real-controls/play.webp"); }
 @media (orientation: landscape) and (min-width: 660px) {
   .app-shell { width: min(100%, 1080px); display: grid; grid-template-columns: minmax(260px, .8fr) minmax(0, 1.25fr); gap: 10px; }
-  .app-shell > :is(.topbar, .status-banner) { grid-column: 1 / -1; }
-  .app-shell > :is(.take-panel, .room-panel) { grid-column: 1; }
+  .app-shell > .topbar, .app-shell > .status-banner { grid-column: 1 / -1; }
+  .app-shell > .take-panel, .app-shell > .room-panel { grid-column: 1; }
   .app-shell > .crew-panel { grid-column: 2; grid-row: 3 / 5; }
   .app-shell .panel { margin-top: 0; }
   .settings-dialog { width: min(100% - 30px, 48rem); }

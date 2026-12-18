@@ -1,9 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="amoled_black">#000000</color>
-    <color name="fruit_pink">#FF287F</color>
-    <color name="fruit_lime">#D3FF00</color>
-    <color name="fruit_teal">#00C8C4</color>
+    <color name="castcorder_background">#050109</color>
+    <color name="castcorder_accent">#C9AFFF</color>
     <color name="text_primary">#FFFFFF</color>
-    <color name="text_secondary">#D1D1D1</color>
+    <color name="text_secondary">#D8CBE6</color>
+    <color name="castcorder_surface">#11061C</color>
 </resources>

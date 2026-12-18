@@ -1,5 +1,7 @@
 import { formatBytes, makeMediaHostCandidate, safeFileName, safeVideoFileName, safeVideoMime, sanitizeDescription, Sha256 } from './core.mjs';
 import { applyRoomCameraSettings, initializeCaptureSettings, recordingPreferences, setActiveRoomCamera } from './capture-settings.mjs';
+import { actionLabel, initializeActionLabels } from './control-labels.mjs';
+import { initializeAppUpdates } from './app-updates.mjs';
 
 const $ = (id) => document.getElementById(id);
 const el = {
@@ -13,9 +15,12 @@ const el = {
   roomProfileStatus: $('room-profile-status'),
   participants: $('participants'), peerCount: $('peer-count'), grid: $('video-grid'),
   localPreview: $('local-preview'), nativePreview: $('native-preview'), localCard: $('local-camera-card'), localCameraLabel: $('local-camera-label'),
-  take: $('take-control'), takeState: $('take-state'), takeDetail: $('take-detail'), localFiles: $('local-recordings'),
+  take: $('take-control'), takeLabel: $('take-control-label'), takeState: $('take-state'), takeDetail: $('take-detail'), localFiles: $('local-recordings'),
+  audioTake: $('audio-control'), audioTakeLabel: $('audio-control-label'),
   localFileCount: $('local-file-count'), receivedFiles: $('received-recordings'), receivedCount: $('received-file-count'), toast: $('toast'),
 };
+
+initializeActionLabels();
 
 const DB_NAME = 'castcorder-nearby-v1';
 const DB_VERSION = 2;
@@ -27,9 +32,9 @@ const state = {
   id: null, hostId: null, roomId: null, invite: '', roomReady: false, roomOnline: null, coordinatorOffline: false,
   hostSeenInRoster: false, hostOfflineNotice: false,
   pollBackoffMs: 750, roomRoster: new Set(), localStream: null, capturePending: false, captureCanceled: false,
-  roomConnecting: false, takeChanging: false, recording: null, nativeSolo: null, recordingStarting: false, finishedTakeId: null,
+  roomConnecting: false, takeChanging: false, recording: null, nativeSolo: null, nativeSoloKind: null, recordingStarting: false, finishedTakeId: null,
   takeId: null, takeStatus: 'idle', pollTimer: 0, polling: false, peers: new Map(), pcs: new Map(),
-  remoteCards: new Map(), seenSignals: new Set(), localInterface: null, mediaLinks: new Map(), connectedPeers: new Set(),
+  remoteCards: new Map(), seenSignals: new Set(), localInterface: null, mediaLinks: new Map(), directPeers: new Set(),
   uploading: new Map(), receivers: new Map(),
   localRecordings: [], receivedTransfers: [], localDownloads: [], toastTimer: 0, uploadQueue: [], activeUpload: null,
   roomProfiles: [], roomProfilesReady: false, roomProfilesError: '', activeRoomProfileId: null,
@@ -324,8 +329,9 @@ function renderRoomProfiles() {
       button.type = 'button';
       button.className = `${className} room-profile-action`;
       button.dataset.roomAction = action;
+      button.dataset.icon = action === 'delete' ? 'delete' : 'edit';
       button.dataset.roomProfileId = profile.id;
-      button.textContent = label;
+      button.append(actionLabel(label));
       button.setAttribute('aria-label', `${label} room: ${profile.name}`);
       actions.append(button);
     }
@@ -537,6 +543,8 @@ function addInterfaceHint(snapshot) {
 
 function updateRoomModeNote() {
   if (!el.roomModeNote) return;
+  el.roomModeOnline.closest('.mode-option')?.classList.toggle('selected', el.roomModeOnline.checked);
+  el.roomModeNearby.closest('.mode-option')?.classList.toggle('selected', el.roomModeNearby.checked);
   const online = state.roomReady ? state.roomOnline === true : el.roomModeOnline.checked;
   if (state.roomReady) {
     el.roomModeNote.textContent = online
@@ -544,22 +552,29 @@ function updateRoomModeNote() {
       : 'Nearby room · guests join on the same Wi-Fi or phone hotspot.';
   } else {
     el.roomModeNote.textContent = online
-      ? 'Across networks uses direct WireGuard with a DERP relay fallback.'
-      : 'Nearby is under construction.';
+      ? 'Across networks is the default. Live video and recordings travel directly between phones.'
+      : 'Nearby uses the same Wi-Fi or phone hotspot. Media stays direct.';
   }
 }
 
 function updateTakeControls() {
   const guest = state.roomReady && state.id !== state.hostId;
-  const recording = state.roomReady ? state.takeStatus === 'recording' : Boolean(state.recording || state.nativeSolo);
-  const localTake = !state.roomReady && (state.takeChanging || state.recordingStarting || recording);
-  el.take.disabled = guest || state.capturePending || state.roomConnecting || state.takeChanging ||
+  const audioRecording = state.nativeSoloKind === 'audio';
+  const recording = state.roomReady ? state.takeStatus === 'recording' : Boolean(state.recording || (state.nativeSolo && !audioRecording));
+  const localTake = !state.roomReady && (state.takeChanging || state.recordingStarting || recording || audioRecording);
+  const changing = state.capturePending || state.roomConnecting || state.takeChanging ||
     state.recordingStarting || Boolean(state.recording?.finish) ||
     state.nativeSolo === 'starting' || state.nativeSolo === 'stopping';
+  el.take.disabled = guest || audioRecording || changing;
+  el.audioTake.hidden = roomSessionActive() || typeof window.RoomNative?.startNativeAudio !== 'function';
+  el.audioTake.disabled = changing || recording;
+  el.audioTake.dataset.icon = audioRecording ? 'stop' : 'microphone';
+  el.audioTakeLabel.textContent = audioRecording ? 'Stop audio' : 'Record audio';
   el.camera.disabled = state.capturePending || state.roomConnecting || Boolean(state.nativeSolo);
   el.take.dataset.state = recording ? 'stop' : 'start';
-  el.take.textContent = guest ? 'Host controls the take' : state.roomReady
-    ? (recording ? 'Stop take' : 'Start take') : (recording ? 'Stop recording' : 'Start recording');
+  el.take.dataset.icon = guest ? 'radio' : recording ? 'stop' : 'camera';
+  el.takeLabel.textContent = guest ? 'Host controls the take' : state.roomReady
+    ? (recording ? 'Stop take' : 'Start take') : (recording ? 'Stop video' : 'Record video');
   el.host.disabled = state.roomReady || state.roomConnecting || localTake;
   el.join.disabled = state.roomReady || state.roomConnecting || localTake;
   updateRoomProfileControls();
@@ -572,7 +587,7 @@ function setTakeStatus(status, label, detail) {
 }
 
 function idleTakeDetail() {
-  if (!state.roomReady) return 'Saves your camera and microphone to this phone.';
+  if (!state.roomReady) return '';
   if (state.id === state.hostId) return 'Starts a recording on each phone with its camera and mic enabled.';
   return 'Enable your camera and mic. Your phone records when the host starts a take.';
 }
@@ -609,23 +624,23 @@ function showRoom(snapshot) {
   renderParticipants(snapshot.peers || [], true);
   for (const peerId of state.mediaLinks.keys()) if (!state.peers.has(peerId)) state.mediaLinks.delete(peerId);
   updateMediaIndicator();
-  if (state.roomReady && state.connectedPeers.size === 0) setStatusForRoom();
+  if (state.roomReady && state.directPeers.size === 0) setStatusForRoom();
 }
 
 function setStatusForRoom() {
   const failed = [...state.pcs.values()].find((pc) => pc.connectionState === 'failed' || pc.iceConnectionState === 'failed');
   if (failed) {
-    setStatus(`The WireGuard link failed for ${peerName(failed.peerId)}. Check the native peer route and try again.`, 'warn');
+    setStatus(`Direct WireGuard media failed for ${peerName(failed.peerId)}. Check the native peer route and try again.`, 'warn');
     return;
   }
   const waiting = [...state.pcs.values()].find((pc) => pc.remoteDescription && pc.mediaCandidatePending && pc.mediaOpenError);
   if (waiting) {
-    setStatus(`WireGuard to ${peerName(waiting.peerId)} is waiting for the native peer route: ${waiting.mediaOpenError}`, 'warn');
+    setStatus(`Direct WireGuard to ${peerName(waiting.peerId)} is waiting for the native peer route: ${waiting.mediaOpenError}`, 'warn');
     return;
   }
-  const connecting = [...state.pcs.values()].find((pc) => pc.remoteDescription && !isWireGuardReady(pc.peerId));
+  const connecting = [...state.pcs.values()].find((pc) => pc.remoteDescription && !isDirectWireGuardReady(pc.peerId));
   if (connecting) {
-    setStatus(`Waiting for the authenticated WireGuard link to ${peerName(connecting.peerId)}.`, 'warn');
+    setStatus(`Waiting for the authenticated Direct WireGuard link to ${peerName(connecting.peerId)}.`, 'warn');
     return;
   }
   const peers = state.peers.size;
@@ -647,7 +662,7 @@ function renderParticipants(peers, coordinatorSnapshot = false) {
     state.roomRoster = new Set(next.keys());
     if (state.hostId && state.id !== state.hostId && state.roomRoster.has(state.hostId)) state.hostSeenInRoster = true;
     for (const [id, peer] of previous) {
-      if (!next.has(id) && isWireGuardReady(id)) next.set(id, peer);
+      if (!next.has(id) && isDirectWireGuardReady(id)) next.set(id, peer);
     }
   }
   state.peers.clear();
@@ -666,7 +681,7 @@ function renderParticipants(peers, coordinatorSnapshot = false) {
     chip.className = 'participant-chip';
     chip.dataset.self = String(!!peer.self);
     chip.dataset.peer = peer.id;
-    chip.dataset.state = peer.self || isWireGuardReady(peer.id) ? 'connected' : 'waiting';
+    chip.dataset.state = peer.self || isDirectWireGuardReady(peer.id) ? 'connected' : 'waiting';
     const dot = document.createElement('span'); dot.className = 'peer-dot'; dot.setAttribute('aria-hidden', 'true');
     const label = document.createElement('span'); label.textContent = peer.name;
     chip.append(dot, label);
@@ -703,7 +718,7 @@ async function hostRoom() {
     if (!state.roomOnline && snapshot.localInterface?.ipv4) addInterfaceHint(snapshot);
     if (snapshot.invite) el.inviteInput.value = snapshot.invite;
     const label = profile ? `“${profile.name}” ` : '';
-    if (state.roomOnline) setStatus(`${label}room hosted across networks. Share the invite to connect your guests.`, 'good');
+    if (state.roomOnline) setStatus(`${label}room hosted across networks. Share the invite; cameras connect directly.`, 'good');
     else setStatus(snapshot.localInterface?.ipv4 ? `${label}room hosted on ${snapshot.localInterface.ipv4}. Share the invite with nearby phones.` : `${label}room hosted nearby. Share the invite with phones on this Wi-Fi or hotspot.`, 'good');
     startPolling();
   } catch (error) {
@@ -776,8 +791,8 @@ async function pollOnce() {
     const retryMs = Math.min(Math.max(state.pollBackoffMs * 2, 1500), 15000);
     state.pollBackoffMs = retryMs;
     if (state.id !== state.hostId) updateHostAvailability(retryMs);
-    else if (state.connectedPeers.size > 0) {
-      setStatus(`Room coordination offline · media links active. Retrying in ${Math.ceil(retryMs / 1000)} s.`, 'good');
+    else if (state.directPeers.size > 0) {
+      setStatus(`Room coordination offline · direct links active. Retrying in ${Math.ceil(retryMs / 1000)} s.`, 'good');
     } else {
       setConnection('Room control offline', 'searching');
       setStatus(`Room coordination offline · retrying in ${Math.ceil(retryMs / 1000)} s.`, 'warn');
@@ -841,10 +856,10 @@ function makePeerConnection(peerId) {
     renderParticipants([...state.peers.values()]);
     refreshMediaStatus();
     updateMediaIndicator();
-    if (pc.connectionState === 'failed') setStatus(`Could not establish the WireGuard media path to ${peerName(peerId)}.`, 'warn');
+    if (pc.connectionState === 'failed') setStatus(`Could not establish the direct WireGuard media path to ${peerName(peerId)}.`, 'warn');
   };
   pc.oniceconnectionstatechange = () => {
-    if (pc.iceConnectionState === 'failed') setStatus(`WireGuard media negotiation failed for ${peerName(peerId)}.`, 'warn');
+    if (pc.iceConnectionState === 'failed') setStatus(`Direct WireGuard ICE failed for ${peerName(peerId)}.`, 'warn');
   };
   state.pcs.set(peerId, pc);
   if (state.localStream) addTracks(pc, state.localStream).catch((error) => setStatus(`Could not add this camera to the media session: ${error.message}`, 'warn'));
@@ -859,7 +874,7 @@ function ensurePeer(peerId) {
   return state.pcs.get(peerId) || makePeerConnection(peerId);
 }
 
-function isWireGuardReady(peerId) {
+function isDirectWireGuardReady(peerId) {
   return state.pcs.get(String(peerId))?.connectionState === 'connected'
     && state.mediaLinks.get(String(peerId))?.ready === true;
 }
@@ -868,19 +883,19 @@ function updateHostAvailability(retryMs = 0) {
   if (!state.roomReady || state.id === state.hostId) return false;
   const hostPc = state.pcs.get(state.hostId);
   const hostFailed = hostPc?.connectionState === 'failed' || hostPc?.iceConnectionState === 'failed';
-  const hostMissing = state.hostSeenInRoster && !state.roomRoster.has(state.hostId) && !isWireGuardReady(state.hostId);
+  const hostMissing = state.hostSeenInRoster && !state.roomRoster.has(state.hostId) && !isDirectWireGuardReady(state.hostId);
   const unavailable = state.coordinatorOffline || hostFailed || hostMissing;
   if (unavailable) {
     state.hostOfflineNotice = true;
     const retry = retryMs ? ` Retrying in ${Math.ceil(retryMs / 1000)} s.` : '';
-    if (state.connectedPeers.size > 0) setStatus(`Host offline · media links active.${retry}`, 'good');
-    else setStatus(`Host offline · waiting for media links.${retry}`, 'warn');
-    if (state.connectedPeers.size === 0) setConnection('Host offline', 'searching');
+    if (state.directPeers.size > 0) setStatus(`Host offline · direct links active.${retry}`, 'good');
+    else setStatus(`Host offline · waiting for direct links.${retry}`, 'warn');
+    if (state.directPeers.size === 0) setConnection('Host offline', 'searching');
     return true;
   }
   if (state.hostOfflineNotice) {
     state.hostOfflineNotice = false;
-    setStatus(state.connectedPeers.size ? 'Room coordination restored · media links active.' : 'Room coordination restored.', 'good');
+    setStatus(state.directPeers.size ? 'Room coordination restored · direct links remain active.' : 'Room coordination restored.', 'good');
   }
   return false;
 }
@@ -899,7 +914,6 @@ function refreshMediaStatus() {
       if (!peer || !state.peers.has(peer)) continue;
       links.set(peer, {
         ready: link.ready === true,
-        path: link.path === 'derp' ? 'derp' : 'direct',
         sent: Number.isFinite(Number(link.sent)) && Number(link.sent) >= 0 ? Number(link.sent) : 0,
         received: Number.isFinite(Number(link.received)) && Number(link.received) >= 0 ? Number(link.received) : 0,
       });
@@ -915,9 +929,9 @@ function refreshMediaStatus() {
 }
 
 function updateMediaIndicator() {
-  const previous = state.connectedPeers;
-  const current = new Set([...state.peers.keys()].filter(isWireGuardReady));
-  state.connectedPeers = current;
+  const previous = state.directPeers;
+  const current = new Set([...state.peers.keys()].filter(isDirectWireGuardReady));
+  state.directPeers = current;
   for (const chip of el.participants.querySelectorAll('.participant-chip:not([data-self="true"])')) {
     chip.dataset.state = current.has(chip.dataset.peer) ? 'connected' : 'waiting';
   }
@@ -926,31 +940,26 @@ function updateMediaIndicator() {
     return;
   }
   const expected = state.peers.size;
-  const relayed = [...current].filter((peer) => state.mediaLinks.get(peer).path === 'derp').length;
-  const direct = current.size - relayed;
-  const pathLabel = relayed === 0 ? 'Direct WireGuard'
-    : direct === 0 ? 'WireGuard via DERP' : 'Direct + DERP';
+  const direct = current.size;
   const verifying = [...state.pcs.values()].some((pc) => pc.remoteDescription && pc.signalingState !== 'closed')
     || [...state.mediaLinks.values()].some((link) => link.ready);
   const failed = [...state.pcs.values()].some((pc) => pc.connectionState === 'failed' || pc.iceConnectionState === 'failed');
-  if (expected > 0 && current.size === expected) setConnection(pathLabel, 'connected');
-  else if (current.size > 0) setConnection(`${pathLabel} ${current.size}/${expected}`, 'searching');
+  if (expected > 0 && direct === expected) setConnection('Direct WireGuard', 'connected');
+  else if (direct > 0) setConnection(`Direct WireGuard ${direct}/${expected}`, 'searching');
   else if (failed) setConnection('WireGuard failed', 'searching');
   else if (verifying) setConnection('Verifying WireGuard', 'searching');
   else setConnection('Room active', 'connected');
 
   const evidence = [...current].map((peer) => {
     const link = state.mediaLinks.get(peer);
-    const path = link.path === 'derp' ? 'DERP' : 'direct';
-    return `${peerName(peer)} · ${path} · ${link.sent} packets sent, ${link.received} received`;
+    return `${peerName(peer)}: ${link.sent} packets sent, ${link.received} received`;
   });
   el.connection.title = evidence.join(' · ');
-  el.connection.setAttribute('aria-label', evidence.length ? `${pathLabel}. ${evidence.join('. ')}` : el.connection.textContent);
+  el.connection.setAttribute('aria-label', evidence.length ? `Direct WireGuard. ${evidence.join('. ')}` : el.connection.textContent);
   for (const peer of current) {
     if (previous.has(peer)) continue;
     const link = state.mediaLinks.get(peer);
-    const path = link.path === 'derp' ? 'WireGuard via DERP' : 'Direct WireGuard';
-    setStatus(`${peerName(peer)} · ${path} · ${link.sent} packets sent, ${link.received} received.`, 'good');
+    setStatus(`${peerName(peer)} · Direct WireGuard · ${link.sent} packets sent, ${link.received} received.`, 'good');
   }
   if (previous.size > 0 && current.size === 0) {
     setStatus('The authenticated WireGuard media path is not ready. Waiting for the peer route.', 'warn');
@@ -979,7 +988,7 @@ async function attemptMediaCandidate(pc) {
     const detail = error?.message || 'Native peer route unavailable.';
     if (pc.mediaOpenError !== detail) {
       pc.mediaOpenError = detail;
-      setStatus(`WireGuard to ${peerName(pc.peerId)} is waiting for the native peer route: ${detail}`, 'warn');
+      setStatus(`Direct WireGuard to ${peerName(pc.peerId)} is waiting for the native peer route: ${detail}`, 'warn');
     }
     return false;
   }
@@ -994,7 +1003,7 @@ async function retryMediaCandidates() {
 function pruneCoordinatorOmissions() {
   const removed = [];
   for (const [peerId] of state.peers) {
-    if (!state.roomRoster.has(peerId) && !isWireGuardReady(peerId)) removed.push(peerId);
+    if (!state.roomRoster.has(peerId) && !isDirectWireGuardReady(peerId)) removed.push(peerId);
   }
   for (const peerId of removed) {
     state.peers.delete(peerId);
@@ -1140,32 +1149,36 @@ function releaseCamera() {
   el.localPreview.srcObject = null;
   el.localCard.dataset.state = 'off';
   el.localCameraLabel.textContent = 'Your camera · off';
-  el.camera.textContent = 'Enable camera & mic';
+  el.camera.querySelector('.control-label').textContent = 'Enable camera & mic';
   window.RoomNative?.setBackgroundCapture?.(false);
 }
 
-function nativeSoloChanged(phase, name = '', bytes = 0, error = '') {
+function nativeSoloChanged(phase, name = '', bytes = 0, error = '', kind = 'video') {
+  const audioOnly = kind === 'audio';
   state.nativeSolo = ['starting', 'recording', 'stopping'].includes(phase) ? phase : null;
-  el.localPreview.hidden = Boolean(state.nativeSolo);
-  if (!state.nativeSolo) {
+  state.nativeSoloKind = state.nativeSolo ? kind : null;
+  el.localPreview.hidden = Boolean(state.nativeSolo) && !audioOnly;
+  if (!state.nativeSolo || audioOnly) {
     el.nativePreview.hidden = true;
     el.nativePreview.removeAttribute('src');
     el.localCard.dataset.state = 'off';
     el.localCameraLabel.textContent = 'Your camera · off';
   }
   if (phase === 'starting') {
-    setTakeStatus('starting', 'STARTING', 'Starting the camera and microphone recording.');
+    setTakeStatus('starting', 'STARTING', audioOnly ? 'Starting the microphone.' : 'Starting the camera and microphone.');
   } else if (phase === 'recording') {
-    el.localCard.dataset.state = 'recording';
-    const targetFps = window.RoomNative?.nativeSoloFrameRate?.();
-    el.localCameraLabel.textContent = targetFps > 0 ? `Your camera · ${targetFps} FPS` : 'Your camera · recording';
-    setTakeStatus('recording', 'RECORDING', 'Camera and mic keep recording when you leave the app or turn off the screen.');
+    if (!audioOnly) {
+      el.localCard.dataset.state = 'recording';
+      const targetFps = window.RoomNative?.nativeSoloFrameRate?.();
+      el.localCameraLabel.textContent = targetFps > 0 ? `Your camera · ${targetFps} FPS` : 'Your camera · recording';
+    }
+    setTakeStatus('recording', audioOnly ? 'RECORDING AUDIO' : 'RECORDING VIDEO', 'Recording continues with the screen off.');
   } else if (phase === 'stopping') {
     setTakeStatus('saving', 'SAVING', 'Finishing the recording on this phone.');
   } else if (phase === 'saved') {
     refreshLocalDownloads();
     renderFiles();
-    setTakeStatus('idle', 'SAVED', `${formatBytes(bytes)} saved to Movies → Castcorder.`);
+    setTakeStatus('idle', 'SAVED', `${formatBytes(bytes)} saved to ${audioOnly ? 'Music' : 'Movies'} → Castcorder.`);
     setStatus(`${name} saved to Castcorder.`, 'good');
   } else if (phase === 'failed') {
     setTakeStatus('failed', 'FAILED', error);
@@ -1174,14 +1187,36 @@ function nativeSoloChanged(phase, name = '', bytes = 0, error = '') {
   updateTakeControls();
 }
 
-async function startNativeSolo() {
+async function startNativeSolo(kind = 'video') {
   try {
-    await requestCapturePermissions();
+    if (kind === 'video') await requestCapturePermissions();
     releaseCamera();
-    nativeSoloChanged('starting');
-    window.RoomNative.startNativeSolo(cleanName(), JSON.stringify(recordingPreferences()));
+    nativeSoloChanged('starting', '', 0, '', kind);
+    const settings = JSON.stringify(recordingPreferences());
+    if (kind === 'audio') window.RoomNative.startNativeAudio(cleanName(), settings);
+    else window.RoomNative.startNativeSolo(cleanName(), settings);
   } catch (error) {
-    nativeSoloChanged('failed', '', 0, error.message);
+    nativeSoloChanged('failed', '', 0, error.message, kind);
+  }
+}
+
+function stopNativeSolo() {
+  const kind = state.nativeSoloKind || 'video';
+  nativeSoloChanged('stopping', '', 0, '', kind);
+  try { window.RoomNative.stopNativeSolo(); }
+  catch (error) { nativeSoloChanged('failed', '', 0, error.message, kind); }
+}
+
+async function toggleAudio() {
+  if (el.audioTake.hidden || el.audioTake.disabled) return;
+  state.takeChanging = true;
+  updateTakeControls();
+  try {
+    if (state.nativeSoloKind === 'audio') stopNativeSolo();
+    else await startNativeSolo('audio');
+  } finally {
+    state.takeChanging = false;
+    updateTakeControls();
   }
 }
 
@@ -1234,7 +1269,7 @@ async function enableCamera(refreshInputs = false) {
     await applyRoomCameraSettings(camera);
     el.localCard.dataset.state = state.recording ? 'recording' : 'on';
     el.localCameraLabel.textContent = 'Your camera · on';
-    el.camera.textContent = 'Turn camera & mic off';
+    el.camera.querySelector('.control-label').textContent = 'Turn camera & mic off';
     await Promise.all([...state.pcs.values()].map((pc) => addTracks(pc, stream)));
     if (state.takeStatus === 'recording' && state.takeId) {
       await startLocalRecording(state.takeId);
@@ -1435,8 +1470,7 @@ async function toggleTake() {
   try {
     if (!state.roomReady) {
       if (state.nativeSolo) {
-        nativeSoloChanged('stopping');
-        window.RoomNative.stopNativeSolo();
+        stopNativeSolo();
       } else if (typeof window.RoomNative?.startNativeSolo === 'function') {
         await startNativeSolo();
       } else if (state.recording) await stopLocalRecording();
@@ -1486,7 +1520,7 @@ function attachDataChannel(peerId, channel) {
   };
   channel.onclose = () => {
     if (peerId === state.hostId) setStatus('Host upload link closed. Your original recording is still saved here.', 'warn');
-    if (state.activeUpload?.channel === channel) uploadFailed(state.activeUpload, new Error('The upload link closed.'));
+    if (state.activeUpload?.channel === channel) uploadFailed(state.activeUpload, new Error('Direct upload link closed.'));
   };
   if (channel.readyState === 'open') channel.onopen?.();
   const pc = state.pcs.get(peerId);
@@ -1627,7 +1661,7 @@ function enqueueUpload(file, channel) {
 }
 
 function startUpload(upload) {
-  if (!upload || upload.channel.readyState !== 'open') { uploadFailed(upload, new Error('The upload channel is not open.')); return; }
+  if (!upload || upload.channel.readyState !== 'open') { uploadFailed(upload, new Error('The direct upload channel is not open.')); return; }
   state.activeUpload = upload;
   upload.queued = false;
   const { file, channel } = upload;
@@ -1659,12 +1693,12 @@ async function pumpUpload(upload) {
         const prior = channel.onbufferedamountlow;
         channel.onbufferedamountlow = () => { clearTimeout(timer); channel.onbufferedamountlow = prior; resolve(); };
       });
-      if (channel.readyState !== 'open') throw new Error('Upload paused because the host link closed.');
+      if (channel.readyState !== 'open') throw new Error('Direct upload paused because the host link closed.');
       const bytes = await readLocalRange(file.id, offset, Math.min(file.size, offset + CHUNK_SIZE));
       channel.send(bytes);
       updateFileProgress(file.id, Math.min(file.size, offset + bytes.byteLength) / file.size);
     }
-    if (channel.readyState !== 'open') throw new Error('Upload paused because the host link closed.');
+    if (channel.readyState !== 'open') throw new Error('Direct upload paused because the host link closed.');
     sendChannel(channel, { type: 'file-end', fileId: file.id, sha256: file.sha256 });
     upload.ended = true;
   } finally { upload.sending = false; }
@@ -1745,6 +1779,11 @@ let pendingDelete;
 
 async function playRecording(file, kind) {
   const exported = findExport(file);
+  if (exported?.collection === 'audios') {
+    if (window.RoomNative?.playLocalAudio) window.RoomNative.playLocalAudio(exported.id, exported.collection);
+    else showToast('Android could not open this audio recording.');
+    return;
+  }
   if (exported && window.RoomNative?.playLocalVideo) {
     window.RoomNative.playLocalVideo(exported.id, exported.collection || 'downloads');
     return;
@@ -1785,9 +1824,11 @@ async function deleteRecording(file, kind) {
     throw new Error('Wait for this recording to finish.');
   }
   const exported = findExport(file);
-  if (exported && window.RoomNative?.deleteLocalVideo) {
-    const result = window.RoomNative.deleteLocalVideo(exported.id, exported.collection || 'downloads');
-    if (result !== 'OK') throw new Error(String(result || 'Could not remove the saved video.').replace(/^ERROR:\s*/i, ''));
+  if (exported) {
+    const result = exported.collection === 'audios'
+      ? window.RoomNative?.deleteLocalAudio?.(exported.id, exported.collection)
+      : window.RoomNative?.deleteLocalVideo?.(exported.id, exported.collection || 'downloads');
+    if (result !== 'OK') throw new Error(String(result || 'Could not remove the saved recording.').replace(/^ERROR:\s*/i, ''));
   }
   if (!file.nativeSolo) {
     const store = chunkStorage(kind);
@@ -1815,6 +1856,7 @@ async function deleteRecording(file, kind) {
 
 function bindRecordingRow(row, file, kind, playable) {
   row.dataset.playable = String(playable);
+  if (file.collection === 'audios') row.dataset.media = 'audio';
   row.tabIndex = 0;
   const isAction = (event) => Boolean(event.target.closest('button'));
   let press;
@@ -1895,7 +1937,7 @@ function makeLocalRow(file) {
   const main = document.createElement('div'); main.className = 'file-main';
   const name = document.createElement('div'); name.className = 'file-name'; name.textContent = file.name || 'Phone recording';
   const meta = document.createElement('div'); meta.className = 'file-meta';
-  meta.textContent = upload ? upload.queued ? `${formatBytes(file.size)} · queued for upload` : `${formatBytes(upload.offset || 0)} of ${formatBytes(file.size)} sent · waiting for host verification` : file.exported ? `${formatBytes(file.size)} · Castcorder album` : file.sent ? `${formatBytes(file.size)} · host verified · local copy kept` : file.complete ? `${formatBytes(file.size)} · saved on this phone` : `${formatBytes(file.size)} · recording interrupted`;
+  meta.textContent = upload ? upload.queued ? `${formatBytes(file.size)} · queued for direct upload` : `${formatBytes(upload.offset || 0)} of ${formatBytes(file.size)} sent · waiting for host verification` : file.exported ? `${formatBytes(file.size)} · Castcorder album` : file.sent ? `${formatBytes(file.size)} · host verified · local copy kept` : file.complete ? `${formatBytes(file.size)} · saved on this phone` : `${formatBytes(file.size)} · recording interrupted`;
   main.append(name, meta);
   if (upload) {
     const track = document.createElement('div'); track.className = 'progress-track';
@@ -1903,12 +1945,14 @@ function makeLocalRow(file) {
     track.append(fill); main.append(track);
   }
   const button = document.createElement('button'); button.type = 'button'; button.className = 'file-action';
-  if (upload) { button.textContent = 'Sending'; button.disabled = true; }
-  else if (!file.complete) { button.textContent = 'Partial'; button.disabled = true; }
+  const label = actionLabel('');
+  if (upload) { label.textContent = 'Sending'; button.disabled = true; }
+  else if (!file.complete) { label.textContent = 'Partial'; button.disabled = true; }
   else if (file.exported) { bindRecordingRow(row, file, 'local', true); row.append(main); return row; }
-  else if (state.roomReady && state.id !== state.hostId && !file.sent && file.roomId === (state.roomId || state.hostId) && file.ownerId === state.id) { button.textContent = 'Send'; button.addEventListener('click', () => sendFileNow(file.id)); }
-  else { button.textContent = 'Save'; button.addEventListener('click', () => exportLocal(file.id)); }
-  button.dataset.icon = button.textContent === 'Save' ? 'save' : button.textContent === 'Send' ? 'right' : 'radio';
+  else if (state.roomReady && state.id !== state.hostId && !file.sent && file.roomId === (state.roomId || state.hostId) && file.ownerId === state.id) { label.textContent = 'Send'; button.addEventListener('click', () => sendFileNow(file.id)); }
+  else { label.textContent = 'Save'; button.addEventListener('click', () => exportLocal(file.id)); }
+  button.dataset.icon = label.textContent === 'Save' ? 'save' : label.textContent === 'Send' ? 'right' : 'radio';
+  button.append(label);
   row.append(main, button);
   bindRecordingRow(row, file, 'local', Boolean(file.complete));
   return row;
@@ -1923,10 +1967,12 @@ function makeReceivedRow(file) {
   meta.textContent = file.verified ? `${file.ownerName} · ${formatBytes(file.size)} · digest verified` : `${file.ownerName} · ${formatBytes(file.received || 0)} of ${formatBytes(file.size)} received`;
   main.append(name, meta);
   const button = document.createElement('button'); button.type = 'button'; button.className = 'file-action';
-  if (!file.verified) { button.textContent = 'Receiving'; button.disabled = true; }
+  const label = actionLabel('');
+  if (!file.verified) { label.textContent = 'Receiving'; button.disabled = true; }
   else if (file.exported) { bindRecordingRow(row, file, 'received', true); row.append(main); return row; }
-  else { button.textContent = 'Save'; button.addEventListener('click', () => exportReceived(file.id)); }
-  button.dataset.icon = button.textContent === 'Save' ? 'save' : 'receive';
+  else { label.textContent = 'Save'; button.addEventListener('click', () => exportReceived(file.id)); }
+  button.dataset.icon = label.textContent === 'Save' ? 'save' : 'receive';
+  button.append(label);
   row.append(main, button);
   bindRecordingRow(row, file, 'received', Boolean(file.verified));
   return row;
@@ -1937,7 +1983,7 @@ async function sendFileNow(id) {
   if (!file) return;
   const channel = state.pcs.get(state.hostId)?.dataChannel;
   if (!channel || channel.readyState !== 'open') {
-    setStatus('The upload link to the host is still connecting.', 'warn');
+    setStatus('The direct upload link to the host is not ready yet.', 'warn');
     return;
   }
   enqueueUpload(file, channel);
@@ -2055,7 +2101,7 @@ async function leaveRoom() {
   if (state.recording) await stopLocalRecording();
   for (const pc of state.pcs.values()) pc.close();
   state.pcs.clear(); state.peers.clear(); state.roomReady = false;
-  state.mediaLinks.clear(); state.connectedPeers.clear();
+  state.mediaLinks.clear(); state.directPeers.clear();
   state.roomRoster.clear(); state.roomOnline = null; state.coordinatorOffline = false; state.pollBackoffMs = 750;
   state.hostSeenInRoster = false; state.hostOfflineNotice = false;
   for (const peerId of state.remoteCards.keys()) removeRemoteCard(peerId);
@@ -2089,6 +2135,7 @@ function boot() {
   });
   initializeRoomProfiles();
   initializeRecordingControls();
+  initializeAppUpdates();
   try { el.name.value = localStorage.getItem('castcorder.name') || ''; } catch { /* no persistent name */ }
   el.host.addEventListener('click', () => void hostRoom());
   el.join.addEventListener('click', joinRoom);
@@ -2098,13 +2145,25 @@ function boot() {
   });
   window.castcorderStopCapture = stopCamera;
   window.castcorderNativeSoloChanged = nativeSoloChanged;
+  let queuedPreview;
+  let previewFrame;
   window.castcorderNativePreview = (jpeg, rotation, frontFacing) => {
-    if (state.nativeSolo !== 'recording') return;
-    const preview = el.nativePreview;
-    preview.style.setProperty('--preview-rotation', `${rotation}deg`);
-    preview.style.setProperty('--preview-mirror', frontFacing ? '-1' : '1');
-    preview.src = `data:image/jpeg;base64,${jpeg}`;
-    preview.hidden = false;
+    if (state.nativeSolo !== 'recording' || state.nativeSoloKind !== 'video' || document.hidden) return;
+    queuedPreview = { jpeg, rotation, frontFacing };
+    if (previewFrame) return;
+    previewFrame = requestAnimationFrame(() => {
+      previewFrame = 0;
+      const frame = queuedPreview;
+      queuedPreview = null;
+      if (state.nativeSolo !== 'recording' || state.nativeSoloKind !== 'video' || document.hidden) return;
+      const preview = el.nativePreview;
+      const angle = `${frame.rotation}deg`;
+      const mirror = frame.frontFacing ? '-1' : '1';
+      if (preview.style.getPropertyValue('--preview-rotation') !== angle) preview.style.setProperty('--preview-rotation', angle);
+      if (preview.style.getPropertyValue('--preview-mirror') !== mirror) preview.style.setProperty('--preview-mirror', mirror);
+      preview.src = `data:image/jpeg;base64,${frame.jpeg}`;
+      preview.hidden = false;
+    });
   };
   window.castcorderPictureInPictureChanged = (active) => {
     document.documentElement.toggleAttribute('data-android-pip', active);
@@ -2115,6 +2174,7 @@ function boot() {
     if (document.visibilityState === 'visible') { refreshLocalDownloads(); renderFiles(); }
   });
   el.take.addEventListener('click', toggleTake);
+  el.audioTake.addEventListener('click', toggleAudio);
   el.leave.addEventListener('click', leaveRoom);
   el.copy.addEventListener('click', shareInvite);
   el.roomModeOnline.addEventListener('change', updateRoomModeNote);
@@ -2129,7 +2189,11 @@ function boot() {
   refreshLocalDownloads();
   renderFiles();
   const running = window.RoomNative?.nativeSoloStatus?.();
-  if (running && running !== 'idle') nativeSoloChanged(running);
+  if (running && running !== 'idle') {
+    nativeSoloChanged(running, '', 0, '', window.RoomNative?.nativeSoloKind?.() || 'video');
+  } else {
+    setTakeStatus('idle', 'READY', idleTakeDetail());
+  }
   updateTakeControls();
   updateRoomModeNote();
   if (!window.RoomNative) {

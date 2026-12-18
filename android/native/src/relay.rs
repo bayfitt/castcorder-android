@@ -1,7 +1,8 @@
-//! DERP transport for encrypted Castcorder control streams and WireGuard datagrams.
+//! Bounded streams for encrypted Castcorder control messages over DERP.
 //!
-//! Callers own the end-to-end Noise and WireGuard sessions. This module
-//! provides authenticated TLS to DERP, frame transport, and peer-key routing.
+//! The caller owns the end-to-end Noise session. This module provides
+//! authenticated TLS to DERP, ordered frame transport, and peer-key routing;
+//! it never processes media payloads.
 
 use control_proto::Key;
 use std::{
@@ -22,10 +23,8 @@ use ts_keys::{Export, ExportableKey, NodeKeyPair, NodePrivateKey, NodePublicKey}
 use url::Url;
 
 const MAGIC: &[u8; 4] = b"CCRL";
-const MEDIA_MAGIC: &[u8; 4] = b"CCRM";
 const VERSION: u8 = 1;
 const HEADER_LEN: usize = 34;
-const MEDIA_HEADER_LEN: usize = 8;
 const DATA: u8 = 1;
 const FINISH: u8 = 2;
 const RESET: u8 = 3;
@@ -33,13 +32,11 @@ const MAX_FRAME_BYTES: usize = 16 * 1024;
 const MAX_STREAM_BYTES: usize = 4 * 1024 * 1024;
 const MAX_STREAMS: usize = 16;
 const COMMAND_QUEUE: usize = 32;
-const MEDIA_QUEUE: usize = 32;
 const READ_QUEUE: usize = 8;
 const ACCEPT_QUEUE: usize = 16;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const SEND_TIMEOUT: Duration = Duration::from_secs(8);
 const READ_TIMEOUT: Duration = Duration::from_secs(6);
-const MAX_MEDIA_DATAGRAM_BYTES: usize = 65_507;
 
 type Result<T> = std::result::Result<T, String>;
 type Accepted = (RelayStream, Key);
@@ -63,24 +60,9 @@ pub(crate) struct RelaySocket {
 struct RelaySocketInner {
     local_key: Key,
     commands: mpsc::Sender<Command>,
-    media_commands: mpsc::Sender<MediaSend>,
-    media_received: Arc<Mutex<std_mpsc::Receiver<(Key, Vec<u8>)>>>,
     accepted: Mutex<std_mpsc::Receiver<Accepted>>,
     shutdown: watch::Sender<bool>,
     worker: Mutex<Option<thread::JoinHandle<()>>>,
-}
-
-/// Nonblocking access to encrypted peer datagrams on this socket's existing
-/// DERP connection. The receive queue is shared across cloned handles and has
-/// one logical consumer.
-#[derive(Clone)]
-pub(crate) struct RelayMediaHandle {
-    inner: Arc<RelaySocketInner>,
-}
-
-struct MediaSend {
-    peer: Key,
-    packet: Vec<u8>,
 }
 
 enum Command {
@@ -133,7 +115,6 @@ struct WorkerState {
     local_key: Key,
     commands: mpsc::Sender<Command>,
     accepted: std_mpsc::SyncSender<Accepted>,
-    media_received: std_mpsc::SyncSender<(Key, Vec<u8>)>,
     streams: HashMap<StreamKey, StreamState>,
 }
 
@@ -164,13 +145,10 @@ impl RelaySocket {
         node_secret.fill(0);
         let node = NodeKeyPair::from(private);
         let (commands, command_rx) = mpsc::channel(COMMAND_QUEUE);
-        let (media_commands, media_command_rx) = mpsc::channel(MEDIA_QUEUE);
-        let (media_received_tx, media_received_rx) = std_mpsc::sync_channel(MEDIA_QUEUE);
         let (accepted_tx, accepted_rx) = std_mpsc::sync_channel(ACCEPT_QUEUE);
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let (ready_tx, ready_rx) = std_mpsc::sync_channel(1);
         let worker_commands = commands.clone();
-        let worker_media_received = media_received_tx;
 
         let worker = thread::Builder::new()
             .name("castcorder-derp-relay".to_owned())
@@ -179,9 +157,7 @@ impl RelaySocket {
                     server,
                     node,
                     worker_commands,
-                    worker_media_received,
                     command_rx,
-                    media_command_rx,
                     accepted_tx,
                     shutdown_rx,
                     ready_tx,
@@ -212,8 +188,6 @@ impl RelaySocket {
             inner: Arc::new(RelaySocketInner {
                 local_key: connected_key,
                 commands,
-                media_commands,
-                media_received: Arc::new(Mutex::new(media_received_rx)),
                 accepted: Mutex::new(accepted_rx),
                 shutdown: shutdown_tx,
                 worker: Mutex::new(Some(worker)),
@@ -227,12 +201,6 @@ impl RelaySocket {
 
     pub(crate) fn is_open(&self) -> bool {
         !self.inner.commands.is_closed()
-    }
-
-    /// Return a nonblocking encrypted-packet handle for this socket's DERP
-    /// identity and connection. Clones share one bounded receive queue.
-    pub(crate) fn media_handle(&self) -> RelayMediaHandle {
-        RelayMediaHandle { inner: self.inner.clone() }
     }
 
     /// Register an outbound peer stream. The coordinator's Noise handshake is
@@ -263,30 +231,6 @@ impl RelaySocket {
     /// This method never waits.
     pub(crate) fn accept(&self) -> Option<Accepted> {
         self.inner.accepted.lock().ok()?.try_recv().ok()
-    }
-}
-
-impl RelayMediaHandle {
-    /// Queue one raw end-to-end encrypted datagram for a DERP peer. This never
-    /// waits; a full media queue returns `WouldBlock` without affecting the
-    /// control stream queue.
-    pub(crate) fn try_send_to(&self, peer: Key, encrypted_datagram: &[u8]) -> io::Result<()> {
-        if peer == [0; 32] || peer == self.inner.local_key {
-            return Err(io::Error::new(ErrorKind::InvalidInput, "DERP media peer key is invalid"));
-        }
-        let packet = encode_media_packet(encrypted_datagram)?;
-        self.inner.media_commands
-            .try_send(MediaSend { peer, packet })
-            .map_err(|error| match error {
-                mpsc::error::TrySendError::Full(_) => io::Error::new(ErrorKind::WouldBlock, "DERP media send queue is full"),
-                mpsc::error::TrySendError::Closed(_) => io::Error::new(ErrorKind::BrokenPipe, "DERP worker stopped"),
-            })
-    }
-
-    /// Receive one raw end-to-end encrypted datagram and its DERP source node
-    /// key. This never waits; overflow drops incoming media packets.
-    pub(crate) fn try_recv_from(&self) -> Option<(Key, Vec<u8>)> {
-        self.inner.media_received.try_lock().ok()?.try_recv().ok()
     }
 }
 
@@ -472,33 +416,6 @@ fn decode_frame(packet: &[u8]) -> Result<(u8, StreamId, u64, &[u8])> {
     Ok((kind, StreamId(id), sequence, &packet[HEADER_LEN..]))
 }
 
-fn encode_media_packet(datagram: &[u8]) -> io::Result<Vec<u8>> {
-    if datagram.is_empty() || datagram.len() > MAX_MEDIA_DATAGRAM_BYTES {
-        return Err(io::Error::new(ErrorKind::InvalidInput, "DERP media datagram length is invalid"));
-    }
-    let mut packet = Vec::with_capacity(MEDIA_HEADER_LEN + datagram.len());
-    packet.extend_from_slice(MEDIA_MAGIC);
-    packet.push(VERSION);
-    packet.extend_from_slice(&[0, 0, 0]);
-    packet.extend_from_slice(datagram);
-    Ok(packet)
-}
-
-fn decode_media_packet(packet: &[u8]) -> io::Result<&[u8]> {
-    if packet.len() <= MEDIA_HEADER_LEN || packet.len() > MEDIA_HEADER_LEN + MAX_MEDIA_DATAGRAM_BYTES {
-        return Err(io::Error::new(ErrorKind::InvalidData, "DERP media packet length is invalid"));
-    }
-    if &packet[..4] != MEDIA_MAGIC
-        || packet[4] != VERSION
-        || packet[5] != 0
-        || packet[6] != 0
-        || packet[7] != 0
-    {
-        return Err(io::Error::new(ErrorKind::InvalidData, "DERP media packet header is invalid"));
-    }
-    Ok(&packet[MEDIA_HEADER_LEN..])
-}
-
 fn create_stream(commands: mpsc::Sender<Command>, key: StreamKey) -> (RelayStream, std_mpsc::SyncSender<ReadEvent>) {
     let (incoming_tx, incoming_rx) = std_mpsc::sync_channel(READ_QUEUE);
     (
@@ -545,9 +462,7 @@ fn run_worker(
     server: ServerConnInfo,
     node: NodeKeyPair,
     commands: mpsc::Sender<Command>,
-    media_received: std_mpsc::SyncSender<(Key, Vec<u8>)>,
     command_rx: mpsc::Receiver<Command>,
-    media_command_rx: mpsc::Receiver<MediaSend>,
     accepted: std_mpsc::SyncSender<Accepted>,
     shutdown: watch::Receiver<bool>,
     ready: std_mpsc::SyncSender<Result<Key>>,
@@ -575,15 +490,14 @@ fn run_worker(
     if ready.send(Ok(local_key)).is_err() {
         return;
     }
-    let state = WorkerState { local_key, commands, accepted, media_received, streams: HashMap::new() };
-    runtime.block_on(run_loop(client, state, command_rx, media_command_rx, shutdown));
+    let state = WorkerState { local_key, commands, accepted, streams: HashMap::new() };
+    runtime.block_on(run_loop(client, state, command_rx, shutdown));
 }
 
 async fn run_loop(
     client: DefaultClient,
     mut state: WorkerState,
     mut commands: mpsc::Receiver<Command>,
-    mut media_commands: mpsc::Receiver<MediaSend>,
     mut shutdown: watch::Receiver<bool>,
 ) {
     loop {
@@ -603,12 +517,6 @@ async fn run_loop(
             command = commands.recv() => {
                 match command {
                     Some(command) => if !state.handle_command(&client, command).await { break; },
-                    None => break,
-                }
-            }
-            packet = media_commands.recv() => {
-                match packet {
-                    Some(packet) => if !state.send_media(&client, packet).await { break; },
                     None => break,
                 }
             }
@@ -636,17 +544,6 @@ impl WorkerState {
     }
 
     async fn handle_packet(&mut self, client: &DefaultClient, peer: Key, packet: &[u8]) -> bool {
-        if packet.starts_with(MEDIA_MAGIC) {
-            if peer != [0; 32] && peer != self.local_key {
-                if let Ok(datagram) = decode_media_packet(packet) {
-                    // Media is best-effort and cannot consume control stream
-                    // capacity. Drop newest on overflow to keep memory bounded.
-                    let _ = self.media_received.try_send((peer, datagram.to_vec()));
-                }
-            }
-            return true;
-        }
-
         let (kind, id, sequence, bytes) = match decode_frame(packet) {
             Ok(frame) => frame,
             Err(_) => return true,
@@ -711,13 +608,6 @@ impl WorkerState {
             }
             _ => true,
         }
-    }
-
-    async fn send_media(&mut self, client: &DefaultClient, media: MediaSend) -> bool {
-        if media.peer == [0; 32] || media.peer == self.local_key {
-            return true;
-        }
-        send_packet(client, media.peer, &media.packet).await.is_ok()
     }
 
     async fn write(&mut self, client: &DefaultClient, key: StreamKey, bytes: Vec<u8>, reply: std_mpsc::SyncSender<io::Result<usize>>) -> bool {
@@ -807,48 +697,7 @@ fn notify_read(state: &mut StreamState, event: ReadEvent) {
 async fn send_packet(client: &DefaultClient, peer: Key, packet: &[u8]) -> Result<()> {
     time::timeout(SEND_TIMEOUT, client.send_one(node_public_key(peer), packet))
         .await
-        .map_err(|_| "Timed out sending a DERP packet".to_owned())?
-        .map_err(|_| "The DERP server rejected a packet".to_owned())
-}
-
-#[cfg(test)]
-mod media_packet_tests {
-    use super::*;
-
-    #[test]
-    fn media_frame_round_trips_raw_encrypted_datagram() {
-        let encrypted_datagram = [0x13, 0x37, 0x00, 0xff, 0xa5];
-        let frame = encode_media_packet(&encrypted_datagram).unwrap();
-
-        assert_eq!(&frame[..4], MEDIA_MAGIC);
-        assert_eq!(frame[4], VERSION);
-        assert_eq!(&frame[5..MEDIA_HEADER_LEN], &[0, 0, 0][..]);
-        assert_eq!(decode_media_packet(&frame).unwrap(), &encrypted_datagram[..]);
-        assert!(decode_frame(&frame).is_err());
-    }
-
-    #[test]
-    fn media_framing_rejects_invalid_datagram_lengths() {
-        assert_eq!(encode_media_packet(&[]).unwrap_err().kind(), ErrorKind::InvalidInput);
-        let oversized = vec![0u8; MAX_MEDIA_DATAGRAM_BYTES + 1];
-        assert_eq!(encode_media_packet(&oversized).unwrap_err().kind(), ErrorKind::InvalidInput);
-
-        let mut empty = MEDIA_MAGIC.to_vec();
-        empty.extend_from_slice(&[VERSION, 0, 0, 0]);
-        assert_eq!(decode_media_packet(&empty).unwrap_err().kind(), ErrorKind::InvalidData);
-    }
-
-    #[test]
-    fn media_framing_rejects_unknown_versions_and_reserved_bits() {
-        let frame = encode_media_packet(&[1]).unwrap();
-
-        let mut wrong_version = frame.clone();
-        wrong_version[4] = VERSION + 1;
-        assert_eq!(decode_media_packet(&wrong_version).unwrap_err().kind(), ErrorKind::InvalidData);
-
-        let mut reserved = frame;
-        reserved[7] = 1;
-        assert_eq!(decode_media_packet(&reserved).unwrap_err().kind(), ErrorKind::InvalidData);
-    }
+        .map_err(|_| "Timed out sending a DERP control frame".to_owned())?
+        .map_err(|_| "The DERP server rejected a control frame".to_owned())
 }
 

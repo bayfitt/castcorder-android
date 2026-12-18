@@ -1,3 +1,5 @@
+import { actionLabel } from './control-labels.mjs';
+
 const STAGE_ID = 'video-stage';
 const HISTORY_MARKER = '__castcorderVideoStage';
 
@@ -27,16 +29,18 @@ export function installVideoStage(root = document) {
   header.className = 'video-stage__header';
   const back = document.createElement('button');
   back.type = 'button';
-  back.className = 'video-stage__back';
+  back.className = 'icon-button video-stage__back';
+  back.dataset.icon = 'back';
   back.setAttribute('aria-label', 'Back to camera grid');
-  back.textContent = 'Back to cameras';
+  back.append(actionLabel('Back to cameras'));
 
   const pictureInPicture = document.createElement('button');
   pictureInPicture.type = 'button';
-  pictureInPicture.className = 'video-stage__pip';
+  pictureInPicture.className = 'icon-button video-stage__pip';
+  pictureInPicture.dataset.icon = 'pip';
   pictureInPicture.setAttribute('aria-label', 'Picture in picture');
   pictureInPicture.title = 'Picture in picture';
-  pictureInPicture.textContent = 'PiP';
+  pictureInPicture.append(actionLabel('PiP'));
   pictureInPicture.hidden = typeof window.RoomNative?.enterVideoPictureInPicture !== 'function';
 
   const heading = document.createElement('h2');

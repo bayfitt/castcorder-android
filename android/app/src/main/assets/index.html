@@ -3,23 +3,23 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#000000">
+  <meta name="theme-color" content="#050109">
   <meta name="color-scheme" content="dark">
   <title>Castcorder</title>
   <link rel="stylesheet" href="./app.css">
   <link rel="stylesheet" href="./video-stage.css">
-  <link rel="stylesheet" href="./icon-packs.css">
   <link rel="stylesheet" href="./settings.css">
+  <link rel="stylesheet" href="./button-surfaces.css">
 </head>
 <body>
   <main class="app-shell">
     <header class="topbar">
-      <div class="brand-mark" aria-hidden="true"><img src="./fruit/castcorder-fruit.png" alt=""></div>
+      <div class="brand-mark" aria-hidden="true"><img src="./real-controls/camera.webp" alt=""></div>
       <div>
         <h1>Castcorder</h1>
       </div>
       <span id="connection-pill" class="connection-pill" data-state="offline">Offline</span>
-      <button id="open-settings" class="icon-button" type="button" data-icon="settings" aria-label="Open settings">Settings</button>
+      <button id="open-settings" class="icon-button" type="button" data-icon="settings" aria-label="Open settings"><span class="control-label">Settings</span></button>
     </header>
 
     <div id="room-status" class="status-banner" role="status" aria-live="polite" data-state="idle">
@@ -29,19 +29,26 @@
     <section class="panel take-panel" aria-labelledby="take-heading">
       <div class="panel-heading compact-heading">
         <div class="panel-title-group">
-          <img class="panel-mark" src="./fruit/save.png" alt="" aria-hidden="true">
-          <h2 id="take-heading">Record video</h2>
+          <img class="panel-mark" src="./real-controls/save.webp" alt="" aria-hidden="true">
+          <h2 id="take-heading">Record</h2>
         </div>
         <span id="take-state" class="take-state" data-state="idle">READY</span>
       </div>
-      <button id="take-control" class="button button-record" type="button">Start recording</button>
-      <div id="take-detail" class="take-detail" aria-live="polite">Saves your camera and microphone to this phone.</div>
+      <div class="record-actions">
+        <button id="take-control" class="button button-record" type="button" data-icon="camera">
+          <span id="take-control-label" class="control-label">Record video</span>
+        </button>
+        <button id="audio-control" class="button button-record" type="button" data-icon="microphone" hidden>
+          <span id="audio-control-label" class="control-label">Record audio</span>
+        </button>
+      </div>
+      <div id="take-detail" class="take-detail" aria-live="polite"></div>
     </section>
 
     <section class="panel room-panel" aria-labelledby="room-heading">
       <div class="panel-heading">
         <div class="panel-title-group">
-          <img class="panel-mark" src="./fruit/radio.png" alt="" aria-hidden="true">
+          <img class="panel-mark" src="./real-controls/radio.webp" alt="" aria-hidden="true">
           <h2 id="room-heading">Connect your crew</h2>
         </div>
       </div>
@@ -57,7 +64,7 @@
           <label class="field-label" for="room-profile-name">New room name</label>
           <div class="room-profile-add-row">
             <input id="room-profile-name" class="text-input" name="room-name" maxlength="48" autocomplete="off" required>
-            <button id="add-room-profile" class="button button-secondary" type="submit">Add</button>
+            <button id="add-room-profile" class="button button-secondary" type="submit" data-icon="plus"><span class="control-label">Add</span></button>
           </div>
         </form>
         <label class="field-label room-profile-select-label" for="room-profile-select">Saved room to host</label>
@@ -78,16 +85,16 @@
           <span>Nearby · Under construction</span>
         </label>
       </div>
-      <p id="room-mode-note" class="mode-note" aria-live="polite">Across networks uses direct WireGuard with a DERP relay fallback.</p>
+      <p id="room-mode-note" class="mode-note" aria-live="polite">Across networks is the default. Live video and recordings travel directly between phones.</p>
       <div class="room-actions">
-        <button id="host-room" class="button button-primary" type="button">Host selected room</button>
-        <button id="camera-toggle" class="button button-secondary" type="button">Enable camera &amp; mic</button>
+        <button id="host-room" class="button button-primary" type="button" data-icon="host"><span class="control-label">Host selected room</span></button>
+        <button id="camera-toggle" class="button button-secondary" type="button" data-icon="camera"><span class="control-label">Enable camera &amp; mic</span></button>
       </div>
       <div class="join-row">
         <label class="field-label" for="invite-code">Invite code</label>
         <div class="join-controls">
           <input id="invite-code" class="text-input code-input" name="invite" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste room invite">
-          <button id="join-room" class="button button-secondary" type="button">Join</button>
+          <button id="join-room" class="button button-secondary" type="button" data-icon="right"><span class="control-label">Join</span></button>
         </div>
       </div>
       <div id="room-invite" class="invite-box" hidden>
@@ -95,16 +102,16 @@
           <span id="invite-label" class="field-label">Share this invite with guests on any network</span>
           <code id="invite-value"></code>
         </div>
-        <button id="copy-invite" class="icon-button" type="button" aria-label="Copy room invite" title="Copy invite">Copy</button>
+        <button id="copy-invite" class="icon-button" type="button" data-icon="copy" aria-label="Copy room invite" title="Copy invite"><span class="control-label">Copy</span></button>
       </div>
-      <button id="leave-room" class="button leave-button" type="button" hidden>Leave room</button>
-      <p class="network-note"><span class="direct-dot" aria-hidden="true"></span> WireGuard-encrypted video and recordings</p>
+      <button id="leave-room" class="button leave-button" type="button" data-icon="leave" hidden><span class="control-label">Leave room</span></button>
+      <p class="network-note"><span class="direct-dot" aria-hidden="true"></span> Direct WireGuard media · no relay</p>
     </section>
 
     <section class="panel crew-panel" aria-labelledby="crew-heading">
       <div class="panel-heading compact-heading">
         <div class="panel-title-group">
-          <img class="panel-mark" src="./fruit/people.png" alt="" aria-hidden="true">
+          <img class="panel-mark" src="./real-controls/people.webp" alt="" aria-hidden="true">
           <h2 id="crew-heading">Crew &amp; cameras</h2>
         </div>
         <span id="peer-count" class="count-badge">0</span>
@@ -117,8 +124,8 @@
           <video id="local-preview" autoplay playsinline muted></video>
           <img id="native-preview" alt="" hidden>
           <div class="camera-preview-actions">
-            <button id="focus-local-camera" class="icon-button camera-preview-button" type="button" data-icon="right" aria-label="Open your camera full screen" title="Full screen"></button>
-            <button id="open-camera-settings" class="icon-button camera-preview-button" type="button" data-icon="settings" aria-label="Camera settings" aria-haspopup="dialog" aria-controls="camera-settings-dialog" title="Camera settings"></button>
+            <button id="focus-local-camera" class="icon-button camera-preview-button" type="button" data-icon="eye" aria-label="Open your camera full screen" title="Full screen"><span class="control-label">Full screen</span></button>
+            <button id="open-camera-settings" class="icon-button camera-preview-button" type="button" data-icon="settings" aria-label="Camera settings" aria-haspopup="dialog" aria-controls="camera-settings-dialog" title="Camera settings"><span class="control-label">Camera settings</span></button>
           </div>
           <div class="video-caption"><span class="camera-dot"></span><span id="local-camera-label">Your camera · off</span></div>
         </article>
@@ -128,7 +135,7 @@
     <section class="panel files-panel" aria-labelledby="local-files-heading">
       <div class="panel-heading compact-heading">
         <div class="panel-title-group">
-          <img class="panel-mark" src="./fruit/folder.png" alt="" aria-hidden="true">
+          <img class="panel-mark" src="./real-controls/folder.webp" alt="" aria-hidden="true">
           <div>
             <p class="eyebrow">THIS PHONE</p>
             <h2 id="local-files-heading">My recordings</h2>
@@ -144,7 +151,7 @@
     <section class="panel files-panel received-panel" aria-labelledby="received-heading">
       <div class="panel-heading compact-heading">
         <div class="panel-title-group">
-          <img class="panel-mark" src="./fruit/receive.png" alt="" aria-hidden="true">
+          <img class="panel-mark" src="./real-controls/receive.webp" alt="" aria-hidden="true">
           <div>
             <p class="eyebrow">HOST PHONE</p>
             <h2 id="received-heading">Received recordings</h2>
@@ -161,11 +168,18 @@
   <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-heading">
     <div class="settings-header">
       <h2 id="settings-heading">Settings</h2>
-      <button id="close-settings" class="icon-button" type="button" data-icon="back">Done</button>
+      <button id="close-settings" class="icon-button" type="button" data-icon="back"><span class="control-label">Done</span></button>
     </div>
+    <section class="panel settings-section" aria-labelledby="action-labels-heading">
+      <h2 id="action-labels-heading">Button labels</h2>
+      <label class="label-setting" for="show-control-labels">
+        <input id="show-control-labels" type="checkbox" checked>
+        <span>Show action labels</span>
+      </label>
+    </section>
     <section class="panel settings-section" aria-labelledby="format-heading">
       <h2 id="format-heading">Recording quality</h2>
-      <button id="show-camera-settings" class="button button-secondary" type="button" data-icon="camera" aria-haspopup="dialog" aria-controls="camera-settings-dialog">Camera controls</button>
+      <button id="show-camera-settings" class="button button-secondary" type="button" data-icon="camera" aria-haspopup="dialog" aria-controls="camera-settings-dialog"><span class="control-label">Camera controls</span></button>
       <details class="format-comparison">
         <summary>Compare formats</summary>
         <p class="file-meta">The same test frame at 240 kb/s. More detail is preserved at your selected bitrate.</p>
@@ -176,35 +190,19 @@
         </div>
       </details>
     </section>
-    <section class="panel settings-section icon-packs-panel" aria-labelledby="icon-packs-heading">
-      <h2 id="icon-packs-heading">Icon packs</h2>
-      <div class="icon-pack-controls">
-        <label class="field-label" for="icon-pack-selector">Icon pack</label>
-        <select id="icon-pack-selector" class="text-input">
-          <option value="fruit">Harbor Fruit</option>
-          <option value="fluent-3d">Microsoft Fluent 3D</option>
-          <option value="3dicons">3dicons</option>
-        </select>
-        <button id="add-icon-pack" class="button button-secondary" type="button" data-icon="plus">Add icon pack</button>
-        <input id="icon-pack-file" type="file" accept=".zip,application/zip" hidden>
+    <section class="panel settings-section" aria-labelledby="updates-heading" id="updates-section" hidden>
+      <h2 id="updates-heading">Updates</h2>
+      <div class="update-actions">
+        <button id="check-updates" class="button button-secondary" type="button" data-icon="check"><span class="control-label">Check for updates</span></button>
+        <button id="get-update" class="button button-primary" type="button" data-icon="receive" hidden><span class="control-label">Get update</span></button>
       </div>
-      <p id="icon-pack-status" class="file-meta" role="status" hidden></p>
-    </section>
-    <section class="panel settings-section app-updates-panel" aria-labelledby="app-updates-heading">
-      <h2 id="app-updates-heading">App updates</h2>
-      <p class="app-update-version">Installed version <strong id="installed-app-version">Checking…</strong></p>
-      <button id="open-github-releases" class="button button-secondary" type="button" data-icon="receive"
-        data-release-url="https://github.com/bayfitt/castcorder-android/releases">View GitHub releases</button>
-      <p id="app-update-status" class="file-meta app-update-status" role="status" aria-live="polite">
-        Download the APK from GitHub and open it on Android to update Castcorder.
-        Android keeps app data when the release uses Castcorder’s existing signing key.
-      </p>
+      <p class="update-status" id="update-status" role="status" aria-live="polite">Castcorder checks GitHub daily.</p>
     </section>
   </dialog>
   <dialog id="camera-settings-dialog" class="settings-dialog camera-settings-dialog" aria-labelledby="camera-settings-heading">
     <div class="settings-header">
       <h2 id="camera-settings-heading">Camera settings</h2>
-      <button id="close-camera-settings" class="icon-button" type="button" data-icon="back">Done</button>
+      <button id="close-camera-settings" class="icon-button" type="button" data-icon="back"><span class="control-label">Done</span></button>
     </div>
     <div class="camera-settings-fields">
       <div>
@@ -244,8 +242,8 @@
     <h2 id="delete-recording-heading">Delete this recording?</h2>
     <p id="delete-recording-description" class="file-meta"></p>
     <div class="dialog-actions">
-      <button id="cancel-delete-recording" class="button button-secondary" type="button" data-icon="back">Cancel</button>
-      <button id="confirm-delete-recording" class="button leave-button" type="button" data-icon="delete">Delete</button>
+      <button id="cancel-delete-recording" class="button button-secondary" type="button" data-icon="back"><span class="control-label">Cancel</span></button>
+      <button id="confirm-delete-recording" class="button leave-button" type="button" data-icon="delete"><span class="control-label">Delete</span></button>
     </div>
   </dialog>
   <dialog id="rename-room-dialog" class="action-dialog" aria-labelledby="rename-room-heading">
@@ -256,8 +254,8 @@
       <input id="rename-room-name" class="text-input" maxlength="48" autocomplete="off" required>
       <p id="rename-room-status" class="room-profile-status" role="status" aria-live="polite"></p>
       <div class="dialog-actions">
-        <button id="cancel-rename-room" class="button button-secondary" type="button" data-icon="back">Cancel</button>
-        <button id="save-rename-room" class="button button-primary" type="submit">Save name</button>
+        <button id="cancel-rename-room" class="button button-secondary" type="button" data-icon="back"><span class="control-label">Cancel</span></button>
+        <button id="save-rename-room" class="button button-primary" type="submit" data-icon="save"><span class="control-label">Save name</span></button>
       </div>
     </form>
   </dialog>
@@ -266,21 +264,19 @@
     <p id="delete-room-description" class="file-meta"></p>
     <p id="delete-room-status" class="room-profile-status" role="status" aria-live="polite"></p>
     <div class="dialog-actions">
-      <button id="cancel-delete-room" class="button button-secondary" type="button" data-icon="back">Cancel</button>
-      <button id="confirm-delete-room" class="button leave-button" type="button" data-icon="delete">Delete room</button>
+      <button id="cancel-delete-room" class="button button-secondary" type="button" data-icon="back"><span class="control-label">Cancel</span></button>
+      <button id="confirm-delete-room" class="button leave-button" type="button" data-icon="delete"><span class="control-label">Delete room</span></button>
     </div>
   </dialog>
   <dialog id="recording-preview-dialog" class="recording-preview-dialog" aria-labelledby="recording-preview-heading">
     <div class="settings-header">
       <h2 id="recording-preview-heading">Recording</h2>
-      <button id="close-recording-preview" class="icon-button" type="button" data-icon="back">Back</button>
+      <button id="close-recording-preview" class="icon-button" type="button" data-icon="back"><span class="control-label">Back</span></button>
     </div>
     <video id="recording-preview" controls playsinline preload="metadata"></video>
   </dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script type="module" src="./app.mjs"></script>
-  <script type="module" src="./github-updates.mjs"></script>
   <script type="module" src="./video-stage.mjs"></script>
-  <script type="module" src="./icon-packs.mjs"></script>
 </body>
 </html>

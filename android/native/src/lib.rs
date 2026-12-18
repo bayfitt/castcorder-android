@@ -52,7 +52,6 @@ const IO_TIMEOUT: Duration = Duration::from_secs(8);
 const SERVER_TICK: Duration = Duration::from_millis(30);
 
 type Result<T> = std::result::Result<T, String>;
-type SharedMediaRelay = Arc<Mutex<Option<relay::RelayMediaHandle>>>;
 
 #[derive(Clone, Serialize, Deserialize)]
 struct RoomCode {
@@ -1608,8 +1607,7 @@ fn op_host(engine: &mut Engine, value: &Value) -> Result<Value> {
         .udp
         .try_clone()
         .map_err(|_| "Could not start the host WireGuard socket".to_owned())?;
-    let media_relay = SharedMediaRelay::default();
-    let media = MediaPlane::new(media_socket, wireguard, media_relay.clone())?;
+    let media = MediaPlane::new(media_socket, wireguard)?;
     let stop = Arc::new(AtomicBool::new(false));
     let server_app = app.clone();
     let server_stop = stop.clone();
@@ -1630,7 +1628,7 @@ fn op_host(engine: &mut Engine, value: &Value) -> Result<Value> {
                 });
             } else {
                 let code = server_app.code.clone();
-                let mut signaling = HostSignaling::new(wireguard, tor, media_relay);
+                let mut signaling = HostSignaling::new(wireguard, tor);
                 serve_host(server_app, server_stop, || signaling.accept(&code));
             }
         })
@@ -1732,7 +1730,7 @@ fn op_join(engine: &mut Engine, value: &Value) -> Result<Value> {
         "Host response is missing the room credential",
     )?;
     let routes = validate_server_response(&response, &code, &signed_grant, &announce)?;
-    let media = MediaPlane::new(udp, wireguard, signaling.media_relay())?;
+    let media = MediaPlane::new(udp, wireguard)?;
     media.update_routes(routes, unix_time()?)?;
     let id = peer_id(&node);
     engine.session = Some(Session::Guest(GuestHandle {

@@ -3,17 +3,13 @@ package com.bayfitt.castcorder;
 import android.Manifest;
 import android.app.Activity;
 import android.app.PictureInPictureParams;
-import android.content.ActivityNotFoundException;
-import android.content.ClipData;
 import android.content.ContentUris;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
-import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.database.Cursor;
-import android.graphics.Color;
 import android.graphics.Rect;
 import android.net.ConnectivityManager;
 import android.net.LinkAddress;
@@ -37,7 +33,6 @@ import android.webkit.ConsoleMessage;
 import android.webkit.CookieManager;
 import android.webkit.PermissionRequest;
 import android.webkit.SslErrorHandler;
-import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -81,7 +76,6 @@ public final class MainActivity extends Activity {
     private static final String APP_ORIGIN = "https://" + APP_ASSET_HOST;
     private static final String APP_ENTRY = APP_ORIGIN + "/assets/index.html";
     private static final int REQUEST_CAPTURE_PERMISSIONS = 2411;
-    private static final int REQUEST_ICON_PACK_FILE = 2412;
     private static final int MAX_EXPORT_CHUNK_BYTES = 4 * 1024 * 1024;
     private static final String MIME_HTML = "text/html";
 
@@ -107,11 +101,15 @@ public final class MainActivity extends Activity {
     private final Map<String, PendingExport> exports = new ConcurrentHashMap<>();
     private final List<PendingCapturePermission> pendingCapturePermissions = new ArrayList<>();
     private WebView webView;
+    private UpdateNativeBridge updateBridge;
     private volatile boolean trustedPageCommitted;
+    private volatile boolean controlLabelsVisible = true;
     private final RecordingPlayer recordingPlayer = new RecordingPlayer(this);
-    private ValueCallback<Uri[]> pendingFileChooser;
     private boolean capturePermissionPromptOpen;
     private boolean pendingCaptureCheck;
+    private boolean pendingNativeAudioPermission;
+    private String pendingNativeAudioName;
+    private String pendingNativeAudioSettings;
     private Network savedProcessNetwork;
     private Network roomProcessNetwork;
     private boolean roomNetworkBindingActive;
@@ -146,8 +144,8 @@ public final class MainActivity extends Activity {
 
     private void configureWindow() {
         Window window = getWindow();
-        window.setStatusBarColor(Color.BLACK);
-        window.setNavigationBarColor(Color.BLACK);
+        window.setStatusBarColor(getColor(R.color.castcorder_background));
+        window.setNavigationBarColor(getColor(R.color.castcorder_background));
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
         if (Build.VERSION.SDK_INT >= 29) {
             window.setStatusBarContrastEnforced(false);
@@ -160,7 +158,7 @@ public final class MainActivity extends Activity {
         if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
             WebView.setWebContentsDebuggingEnabled(true);
         }
-        view.setBackgroundColor(Color.BLACK);
+        view.setBackgroundColor(getColor(R.color.castcorder_background));
         view.setFocusable(true);
         view.setFocusableInTouchMode(true);
         WebSettings settings = view.getSettings();
@@ -184,6 +182,8 @@ public final class MainActivity extends Activity {
         }
 
         view.addJavascriptInterface(new RoomNativeBridge(), "RoomNative");
+        updateBridge = new UpdateNativeBridge(this, view, () -> trustedPageCommitted);
+        view.addJavascriptInterface(updateBridge, "UpdateNative");
         CookieManager cookieManager = CookieManager.getInstance();
         cookieManager.setAcceptCookie(false);
         cookieManager.setAcceptThirdPartyCookies(view, false);
@@ -267,7 +267,6 @@ public final class MainActivity extends Activity {
         recordingPlayer.close();
         CaptureService.detachActivity(this);
         if (!CaptureService.hasSoloCapture()) stopCaptureService();
-        cancelPendingFileChooser();
         roomControlExecutor.shutdownNow();
         ArrayList<PendingExport> pendingExports = new ArrayList<>(exports.values());
         exports.clear();
@@ -286,43 +285,6 @@ public final class MainActivity extends Activity {
         restoreRoomNetworkBinding();
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         super.onDestroy();
-    }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQUEST_ICON_PACK_FILE) return;
-
-        ValueCallback<Uri[]> callback = pendingFileChooser;
-        pendingFileChooser = null;
-        if (callback != null) {
-            callback.onReceiveValue(resultCode == RESULT_OK ? contentUrisFromPickerResult(data) : null);
-        }
-    }
-
-    private void cancelPendingFileChooser() {
-        ValueCallback<Uri[]> callback = pendingFileChooser;
-        pendingFileChooser = null;
-        if (callback != null) callback.onReceiveValue(null);
-    }
-
-    private static Uri[] contentUrisFromPickerResult(Intent data) {
-        if (data == null) return null;
-        ArrayList<Uri> selected = new ArrayList<>();
-        ClipData clipData = data.getClipData();
-        if (clipData != null) {
-            for (int index = 0; index < clipData.getItemCount(); index++) {
-                addContentUri(selected, clipData.getItemAt(index).getUri());
-            }
-        }
-        addContentUri(selected, data.getData());
-        return selected.isEmpty() ? null : selected.toArray(new Uri[0]);
-    }
-
-    private static void addContentUri(List<Uri> selected, Uri uri) {
-        if (uri != null && "content".equalsIgnoreCase(uri.getScheme()) && !selected.contains(uri)) {
-            selected.add(uri);
-        }
     }
 
     private LanAddress configureHostNetwork(JSONObject request) throws JSONException, LanAddressException {
@@ -619,7 +581,8 @@ public final class MainActivity extends Activity {
 
     private void refreshKeepScreenOn() {
         mainHandler.post(() -> {
-            boolean shouldKeepScreenOn = roomActive || roomTakeRecording || captureServiceRunning || nativeSoloRecording;
+            boolean shouldKeepScreenOn = roomActive || roomTakeRecording || captureServiceRunning
+                || (nativeSoloRecording && !CaptureService.isAudioSoloCapture());
             if (shouldKeepScreenOn) {
                 getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             } else {
@@ -631,6 +594,7 @@ public final class MainActivity extends Activity {
     private void markRoomLeft() {
         roomActive = false;
         roomTakeRecording = false;
+        CaptureService.setRoomActive(false);
         refreshKeepScreenOn();
     }
 
@@ -718,10 +682,12 @@ public final class MainActivity extends Activity {
             }
             if (ok && "host".equals(operation)) {
                 roomActive = true;
+                CaptureService.setRoomActive(true);
                 mainHandler.post(this::startHostService);
                 refreshKeepScreenOn();
             } else if (ok && "join".equals(operation)) {
                 roomActive = true;
+                CaptureService.setRoomActive(true);
                 refreshKeepScreenOn();
             } else if ("leave".equals(operation)) {
                 restoreRoomNetworkBinding();
@@ -783,6 +749,10 @@ public final class MainActivity extends Activity {
     }
 
     private void startCaptureService() {
+        if (CaptureService.hasSoloCapture()) {
+            replyCaptureService(false);
+            return;
+        }
         ResultReceiver receiver = new ResultReceiver(mainHandler) {
             @Override
             protected void onReceiveResult(int resultCode, Bundle resultData) {
@@ -823,12 +793,17 @@ public final class MainActivity extends Activity {
     }
 
     void onNativeSoloState(String phase, String name, long bytes, String error) {
+        onNativeSoloState(phase, name, bytes, error, CaptureService.soloKind());
+    }
+
+    void onNativeSoloState(String phase, String name, long bytes, String error, String kind) {
         nativeSoloRecording = "starting".equals(phase) || "recording".equals(phase) || "stopping".equals(phase);
         refreshKeepScreenOn();
         if (hasTrustedPage()) {
             webView.evaluateJavascript("window.castcorderNativeSoloChanged?.("
                 + JSONObject.quote(phase) + "," + JSONObject.quote(name == null ? "" : name) + ","
-                + bytes + "," + JSONObject.quote(error == null ? "" : error) + ")", null);
+                + bytes + "," + JSONObject.quote(error == null ? "" : error) + ","
+                + JSONObject.quote(kind == null ? "" : kind) + ")", null);
         }
     }
 
@@ -843,10 +818,14 @@ public final class MainActivity extends Activity {
         ArrayList<JSONObject> files = new ArrayList<>();
         Set<String> soloIds = getSharedPreferences(CaptureService.SOLO_PREFERENCES, MODE_PRIVATE)
             .getStringSet(CaptureService.SOLO_DOWNLOAD_IDS, Collections.emptySet());
+        Set<String> soloAudioIds = getSharedPreferences(CaptureService.SOLO_PREFERENCES, MODE_PRIVATE)
+            .getStringSet(CaptureService.SOLO_AUDIO_DOWNLOAD_IDS, Collections.emptySet());
         appendLocalVideoRows(files, MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
             "Movies/Castcorder/", "videos", soloIds);
         appendLocalVideoRows(files, MediaStore.Downloads.EXTERNAL_CONTENT_URI,
             "Download/Castcorder/", "downloads", soloIds);
+        appendLocalAudioRows(files, MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+            "Music/Castcorder/", soloAudioIds);
         files.sort((left, right) -> Long.compare(right.optLong("createdAtMs"), left.optLong("createdAtMs")));
         JSONArray results = new JSONArray();
         for (JSONObject file : files) results.put(file);
@@ -876,6 +855,27 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void appendLocalAudioRows(List<JSONObject> files, Uri collectionUri, String relativePath,
+            Set<String> soloAudioIds) {
+        String[] fields = {MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.MIME_TYPE};
+        try (Cursor cursor = getContentResolver().query(collectionUri, fields,
+                "relative_path = ? AND owner_package_name = ? AND is_pending = 0",
+                new String[]{relativePath, getPackageName()}, "date_added DESC")) {
+            while (cursor != null && cursor.moveToNext()) {
+                long id = cursor.getLong(0);
+                String mime = cursor.getString(4);
+                files.add(new JSONObject().put("id", id).put("collection", "audios")
+                    .put("name", cursor.getString(1)).put("size", cursor.getLong(2))
+                    .put("createdAtMs", cursor.getLong(3) * 1000L)
+                    .put("nativeSolo", soloAudioIds.contains(Long.toString(id)))
+                    .put("mime", mime == null ? "audio/mp4" : mime));
+            }
+        } catch (JSONException | RuntimeException unavailable) {
+            // A provider can be temporarily unavailable; preserve rows from other collections.
+        }
+    }
+
     private boolean isOwnedCastcorderVideo(long id, String collection) {
         Uri uri = localVideoUri(id, collection);
         if (uri == null) return false;
@@ -893,6 +893,22 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private boolean isOwnedCastcorderAudio(long id, String collection) {
+        Uri uri = localAudioUri(id, collection);
+        if (uri == null) return false;
+        String[] fields = {MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
+            MediaStore.MediaColumns.IS_PENDING, MediaStore.MediaColumns.MIME_TYPE};
+        try (Cursor cursor = getContentResolver().query(uri, fields, null, null, null)) {
+            return cursor != null && cursor.moveToFirst()
+                && "Music/Castcorder/".equals(cursor.getString(0))
+                && getPackageName().equals(cursor.getString(1))
+                && !cursor.isNull(2) && cursor.getInt(2) == 0
+                && "audio/mp4".equals(cursor.getString(3));
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+
     private static Uri localVideoUri(long id, String collection) {
         if (id <= 0) return null;
         if ("videos".equals(collection)) {
@@ -904,6 +920,23 @@ public final class MainActivity extends Activity {
         return null;
     }
 
+    private static Uri localAudioUri(long id, String collection) {
+        if (id <= 0 || !"audios".equals(collection)) return null;
+        return ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id);
+    }
+
+    private String localAudioDisplayName(long id, String collection) {
+        Uri uri = localAudioUri(id, collection);
+        if (uri == null) return "Castcorder audio recording";
+        try (Cursor cursor = getContentResolver().query(uri,
+                new String[] {MediaStore.MediaColumns.DISPLAY_NAME}, null, null, null)) {
+            return cursor != null && cursor.moveToFirst() && cursor.getString(0) != null
+                ? cursor.getString(0) : "Castcorder audio recording";
+        } catch (RuntimeException unavailable) {
+            return "Castcorder audio recording";
+        }
+    }
+
     private String deleteOwnedCastcorderVideo(long id, String collection) {
         Uri uri = localVideoUri(id, collection);
         if (uri == null || !isOwnedCastcorderVideo(id, collection)) {
@@ -912,6 +945,19 @@ public final class MainActivity extends Activity {
         try {
             // The row was just verified against its exact app-owned Castcorder path above.
             // Some MediaStore providers return zero for item-URI deletes with an extra selection.
+            int deleted = getContentResolver().delete(uri, null, null);
+            return deleted > 0 ? "OK" : "ERROR:Recording could not be deleted.";
+        } catch (RuntimeException unavailable) {
+            return "ERROR:Android could not delete this Castcorder recording.";
+        }
+    }
+
+    private String deleteOwnedCastcorderAudio(long id, String collection) {
+        Uri uri = localAudioUri(id, collection);
+        if (uri == null || !isOwnedCastcorderAudio(id, collection)) {
+            return "ERROR:Recording was not found in Castcorder's audio collection.";
+        }
+        try {
             int deleted = getContentResolver().delete(uri, null, null);
             return deleted > 0 ? "OK" : "ERROR:Recording could not be deleted.";
         } catch (RuntimeException unavailable) {
@@ -1029,11 +1075,25 @@ public final class MainActivity extends Activity {
                 item.request.grant(granted.toArray(new String[0]));
             }
         }
+        if (pendingNativeAudioPermission) {
+            String name = pendingNativeAudioName;
+            String settings = pendingNativeAudioSettings;
+            pendingNativeAudioPermission = false;
+            pendingNativeAudioName = null;
+            pendingNativeAudioSettings = null;
+            if (hasPermission(Manifest.permission.RECORD_AUDIO)) {
+                startNativeCapture(name, settings, "audio");
+            } else {
+                onNativeSoloState("failed", "", 0,
+                    "Allow microphone access before recording audio.", "audio");
+            }
+        }
     }
 
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (updateBridge != null && updateBridge.onRequestPermissionsResult(requestCode, permissions, grantResults)) return;
         if (requestCode == REQUEST_CAPTURE_PERMISSIONS) {
             onCapturePermissionResult();
         }
@@ -1049,35 +1109,6 @@ public final class MainActivity extends Activity {
             && uri.getPath().startsWith("/assets/")
             && !uri.getPath().contains("\\")
             && !hasParentSegment(uri.getPath());
-    }
-
-    private static boolean isAllowedGitHubReleasesUrl(String value) {
-        if (value == null || value.length() > 512) return false;
-        Uri uri;
-        try {
-            uri = Uri.parse(value);
-        } catch (RuntimeException invalid) {
-            return false;
-        }
-        if (!"https".equalsIgnoreCase(uri.getScheme())
-            || !"github.com".equalsIgnoreCase(uri.getHost())
-            || uri.getPort() != -1
-            || uri.getUserInfo() != null
-            || uri.getQuery() != null
-            || uri.getFragment() != null) {
-            return false;
-        }
-
-        String path = uri.getPath();
-        if (path == null || !path.equals(uri.getEncodedPath()) || !path.startsWith("/")) return false;
-        String[] segments = path.substring(1).split("/", -1);
-        if ((segments.length != 3 && segments.length != 4)
-            || !segments[2].equals("releases")
-            || segments.length == 4 && !segments[3].equals("latest")) {
-            return false;
-        }
-        return segments[0].matches("[A-Za-z0-9-]+")
-            && segments[1].matches("[A-Za-z0-9._-]+");
     }
 
     private static boolean hasParentSegment(String path) {
@@ -1141,43 +1172,6 @@ public final class MainActivity extends Activity {
         }
 
         @Override
-        public boolean onShowFileChooser(
-            WebView view,
-            ValueCallback<Uri[]> filePathCallback,
-            WebChromeClient.FileChooserParams fileChooserParams
-        ) {
-            if (filePathCallback == null) return true;
-            cancelPendingFileChooser();
-            if (view != webView || !hasTrustedPage()) {
-                filePathCallback.onReceiveValue(null);
-                return true;
-            }
-
-            Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                .addCategory(Intent.CATEGORY_OPENABLE)
-                .setType("*/*")
-                .putExtra(Intent.EXTRA_MIME_TYPES, new String[] {
-                    "application/zip",
-                    "application/x-zip-compressed",
-                    "application/json"
-                })
-                .putExtra(Intent.EXTRA_LOCAL_ONLY, true);
-            if (fileChooserParams != null
-                && fileChooserParams.getMode() == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) {
-                picker.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-            }
-
-            pendingFileChooser = filePathCallback;
-            try {
-                startActivityForResult(picker, REQUEST_ICON_PACK_FILE);
-            } catch (ActivityNotFoundException | SecurityException unavailable) {
-                if (pendingFileChooser == filePathCallback) pendingFileChooser = null;
-                filePathCallback.onReceiveValue(null);
-            }
-            return true;
-        }
-
-        @Override
         public boolean onConsoleMessage(ConsoleMessage message) {
             // Avoid logging room invites, video metadata or user-supplied content.
             return true;
@@ -1224,36 +1218,73 @@ public final class MainActivity extends Activity {
         return "application/octet-stream";
     }
 
-    private final class RoomNativeBridge {
-        @android.webkit.JavascriptInterface
-        public String getInstalledVersionName() {
-            try {
-                PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
-                String version = info.versionName;
-                return version == null || version.trim().isEmpty() ? "Unknown" : version.trim();
-            } catch (PackageManager.NameNotFoundException unavailable) {
-                return "Unknown";
+    private void startNativeCapture(String name, String settingsJson, String kind) {
+        if (!hasTrustedPage()) return;
+        if (CaptureService.hasSoloCapture() || roomActive || roomTakeRecording || CaptureService.isRoomActive()) {
+            onNativeSoloState("failed", "", 0,
+                "Stop the active room or recording before starting another capture.", kind);
+            return;
+        }
+        boolean audioOnly = "audio".equals(kind);
+        if (audioOnly && !hasPermission(Manifest.permission.RECORD_AUDIO)) {
+            pendingNativeAudioPermission = true;
+            pendingNativeAudioName = name;
+            pendingNativeAudioSettings = settingsJson;
+            ArrayList<String> missing = new ArrayList<>();
+            missing.add(Manifest.permission.RECORD_AUDIO);
+            requestCaptureAccess(missing);
+            return;
+        }
+        if (!hasPermission(Manifest.permission.RECORD_AUDIO)
+            || (!audioOnly && !hasPermission(Manifest.permission.CAMERA))) {
+            onNativeSoloState("failed", "", 0,
+                audioOnly ? "Allow microphone access before recording audio."
+                    : "Allow camera and microphone before recording video.", kind);
+            return;
+        }
+        try {
+            if (settingsJson != null && settingsJson.length() > 16 * 1024) {
+                throw new JSONException("Native recording settings are too large.");
             }
-        }
-
-        @android.webkit.JavascriptInterface
-        public boolean openGitHubReleases(String releaseUrl) {
-            if (!trustedPageCommitted || !isAllowedGitHubReleasesUrl(releaseUrl)) return false;
-            Uri uri = Uri.parse(releaseUrl);
-            mainHandler.post(() -> {
-                if (!hasTrustedPage()) return;
-                Intent browser = new Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE);
-                try {
-                    startActivity(browser);
-                } catch (ActivityNotFoundException | SecurityException unavailable) {
-                    if (hasTrustedPage()) {
-                        webView.evaluateJavascript("window.castcorderGitHubReleaseUnavailable?.()", null);
-                    }
+            JSONObject settings = settingsJson == null ? new JSONObject() : new JSONObject(settingsJson);
+            Intent intent = new Intent(MainActivity.this, CaptureService.class)
+                .setAction(audioOnly ? CaptureService.ACTION_RECORD_AUDIO : CaptureService.ACTION_RECORD_SOLO)
+                .putExtra(CaptureService.SOLO_NAME, name)
+                .putExtra(CaptureService.SOLO_MICROPHONE_ID, settings.optInt("microphoneId", -1));
+            if (audioOnly) {
+                intent.putExtra(CaptureService.SOLO_AUDIO_BITRATE_BPS,
+                    settings.optInt("audioBitrateBps", NativeAudioRecorder.DEFAULT_AUDIO_BITRATE_BPS));
+            } else {
+                if (settings.has("codec")) {
+                    intent.putExtra(CaptureService.SOLO_VIDEO_CODEC, settings.optString("codec", ""));
                 }
-            });
-            return true;
+                if (settings.has("bitrateBps")) {
+                    intent.putExtra(CaptureService.SOLO_VIDEO_BITRATE_BPS, settings.optInt("bitrateBps", 0));
+                }
+                if (settings.has("fps")) {
+                    intent.putExtra(CaptureService.SOLO_FPS,
+                        settings.optInt("fps", NativeSoloRecorder.DEFAULT_FRAME_RATE_FPS));
+                }
+                if (settings.has("cameraId")) {
+                    intent.putExtra(CaptureService.SOLO_CAMERA_ID, settings.optString("cameraId", ""));
+                }
+                if (settings.has("zoom")) {
+                    intent.putExtra(CaptureService.SOLO_ZOOM, (float) settings.optDouble("zoom", 1.0));
+                }
+                if (settings.has("exposure")) {
+                    intent.putExtra(CaptureService.SOLO_EXPOSURE, settings.optInt("exposure", 0));
+                }
+            }
+            if (captureServiceRunning || CaptureService.isRoomCaptureActive()) stopCaptureService();
+            startForegroundService(intent);
+        } catch (JSONException | RuntimeException error) {
+            onNativeSoloState("failed", "", 0,
+                audioOnly ? "Android could not start microphone recording."
+                    : "Android could not start camera and microphone recording.", kind);
         }
+    }
 
+    private final class RoomNativeBridge {
         @android.webkit.JavascriptInterface
         public void ensureCapturePermissions() {
             mainHandler.post(() -> {
@@ -1272,47 +1303,12 @@ public final class MainActivity extends Activity {
 
         @android.webkit.JavascriptInterface
         public void startNativeSolo(String name, String settingsJson) {
-            mainHandler.post(() -> {
-                if (!hasTrustedPage() || CaptureService.hasSoloCapture()) return;
-                if (!hasPermission(Manifest.permission.CAMERA) || !hasPermission(Manifest.permission.RECORD_AUDIO)) {
-                    onNativeSoloState("failed", "", 0, "Allow camera and microphone before recording.");
-                    return;
-                }
-                try {
-                    if (settingsJson != null && settingsJson.length() > 16 * 1024) {
-                        throw new JSONException("Native recording settings are too large.");
-                    }
-                    JSONObject settings = settingsJson == null ? new JSONObject() : new JSONObject(settingsJson);
-                    Intent intent = new Intent(MainActivity.this, CaptureService.class)
-                        .setAction(CaptureService.ACTION_RECORD_SOLO)
-                        .putExtra(CaptureService.SOLO_NAME, name);
-                    if (settings.has("codec")) {
-                        intent.putExtra(CaptureService.SOLO_VIDEO_CODEC, settings.optString("codec", ""));
-                    }
-                    if (settings.has("bitrateBps")) {
-                        intent.putExtra(CaptureService.SOLO_VIDEO_BITRATE_BPS, settings.optInt("bitrateBps", 0));
-                    }
-                    if (settings.has("fps")) {
-                        intent.putExtra(CaptureService.SOLO_FPS,
-                            settings.optInt("fps", NativeSoloRecorder.DEFAULT_FRAME_RATE_FPS));
-                    }
-                    if (settings.has("cameraId")) {
-                        intent.putExtra(CaptureService.SOLO_CAMERA_ID, settings.optString("cameraId", ""));
-                    }
-                    if (settings.has("microphoneId")) {
-                        intent.putExtra(CaptureService.SOLO_MICROPHONE_ID, settings.optInt("microphoneId", -1));
-                    }
-                    if (settings.has("zoom")) {
-                        intent.putExtra(CaptureService.SOLO_ZOOM, (float) settings.optDouble("zoom", 1.0));
-                    }
-                    if (settings.has("exposure")) {
-                        intent.putExtra(CaptureService.SOLO_EXPOSURE, settings.optInt("exposure", 0));
-                    }
-                    startForegroundService(intent);
-                } catch (JSONException | RuntimeException error) {
-                    onNativeSoloState("failed", "", 0, "Android could not start camera and microphone recording.");
-                }
-            });
+            mainHandler.post(() -> startNativeCapture(name, settingsJson, "video"));
+        }
+
+        @android.webkit.JavascriptInterface
+        public void startNativeAudio(String name, String settingsJson) {
+            mainHandler.post(() -> startNativeCapture(name, settingsJson, "audio"));
         }
 
         @android.webkit.JavascriptInterface
@@ -1338,6 +1334,11 @@ public final class MainActivity extends Activity {
         }
 
         @android.webkit.JavascriptInterface
+        public String nativeSoloKind() {
+            return trustedPageCommitted ? CaptureService.soloKind() : "";
+        }
+
+        @android.webkit.JavascriptInterface
         public int nativeSoloFrameRate() {
             return trustedPageCommitted ? CaptureService.soloFrameRateFps() : 0;
         }
@@ -1353,6 +1354,11 @@ public final class MainActivity extends Activity {
         }
 
         @android.webkit.JavascriptInterface
+        public void setControlLabelsVisible(boolean visible) {
+            controlLabelsVisible = visible;
+        }
+
+        @android.webkit.JavascriptInterface
         public void playLocalVideo(long id, String collection) {
             mainHandler.post(() -> {
                 if (!hasTrustedPage()) return;
@@ -1362,7 +1368,24 @@ public final class MainActivity extends Activity {
                     return;
                 }
                 try {
-                    recordingPlayer.open(uri);
+                    recordingPlayer.open(uri, controlLabelsVisible);
+                } catch (RuntimeException unavailable) {
+                    webView.evaluateJavascript("window.castcorderPlaybackUnavailable?.()", null);
+                }
+            });
+        }
+
+        @android.webkit.JavascriptInterface
+        public void playLocalAudio(long id, String collection) {
+            mainHandler.post(() -> {
+                if (!hasTrustedPage()) return;
+                Uri uri = localAudioUri(id, collection);
+                if (uri == null || !isOwnedCastcorderAudio(id, collection)) {
+                    webView.evaluateJavascript("window.castcorderPlaybackUnavailable?.()", null);
+                    return;
+                }
+                try {
+                    recordingPlayer.openAudio(uri, localAudioDisplayName(id, collection), controlLabelsVisible);
                 } catch (RuntimeException unavailable) {
                     webView.evaluateJavascript("window.castcorderPlaybackUnavailable?.()", null);
                 }
@@ -1377,6 +1400,12 @@ public final class MainActivity extends Activity {
         }
 
         @android.webkit.JavascriptInterface
+        public String deleteLocalAudio(long id, String collection) {
+            if (!trustedPageCommitted) return "ERROR:Castcorder is not showing the local recordings page.";
+            return deleteOwnedCastcorderAudio(id, collection);
+        }
+
+        @android.webkit.JavascriptInterface
         public void playDownload(long id) {
             mainHandler.post(() -> {
                 if (!hasTrustedPage() || id <= 0) return;
@@ -1385,7 +1414,7 @@ public final class MainActivity extends Activity {
                         webView.evaluateJavascript("window.castcorderPlaybackUnavailable?.()", null);
                         return;
                     }
-                    recordingPlayer.open(localVideoUri(id, "downloads"));
+                    recordingPlayer.open(localVideoUri(id, "downloads"), controlLabelsVisible);
                 } catch (RuntimeException unavailable) {
                     webView.evaluateJavascript("window.castcorderPlaybackUnavailable?.()", null);
                 }
