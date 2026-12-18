@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#000000">
+  <meta name="color-scheme" content="dark">
+  <title>Castcorder</title>
+  <link rel="stylesheet" href="./app.css">
+  <link rel="stylesheet" href="./video-stage.css">
+  <link rel="stylesheet" href="./icon-packs.css">
+  <link rel="stylesheet" href="./settings.css">
+</head>
+<body>
+  <main class="app-shell">
+    <header class="topbar">
+      <div class="brand-mark" aria-hidden="true"><img src="./fruit/castcorder-fruit.png" alt=""></div>
+      <div>
+        <h1>Castcorder</h1>
+      </div>
+      <span id="connection-pill" class="connection-pill" data-state="offline">Offline</span>
+      <button id="open-settings" class="icon-button" type="button" data-icon="settings" aria-label="Open settings">Settings</button>
+    </header>
+
+    <div id="room-status" class="status-banner" role="status" aria-live="polite" data-state="idle">
+      Start a recording on this phone, or connect to a room.
+    </div>
+
+    <section class="panel take-panel" aria-labelledby="take-heading">
+      <div class="panel-heading compact-heading">
+        <div class="panel-title-group">
+          <img class="panel-mark" src="./fruit/save.png" alt="" aria-hidden="true">
+          <h2 id="take-heading">Record video</h2>
+        </div>
+        <span id="take-state" class="take-state" data-state="idle">READY</span>
+      </div>
+      <button id="take-control" class="button button-record" type="button">Start recording</button>
+      <div id="take-detail" class="take-detail" aria-live="polite">Saves your camera and microphone to this phone.</div>
+    </section>
+
+    <section class="panel room-panel" aria-labelledby="room-heading">
+      <div class="panel-heading">
+        <div class="panel-title-group">
+          <img class="panel-mark" src="./fruit/radio.png" alt="" aria-hidden="true">
+          <h2 id="room-heading">Connect your crew</h2>
+        </div>
+      </div>
+      <label class="field-label" for="participant-name">Your name</label>
+      <input id="participant-name" class="text-input" name="name" maxlength="32" autocomplete="nickname" placeholder="Camera one">
+      <section class="room-profiles" aria-labelledby="room-profiles-heading">
+        <div class="room-profiles-heading">
+          <h3 id="room-profiles-heading">Saved rooms</h3>
+          <span id="room-profile-count" class="count-badge" aria-label="Saved room count">0</span>
+        </div>
+        <p id="room-profile-note" class="mode-note" aria-live="polite">Saved on this phone. Hosting a saved room creates a fresh invite.</p>
+        <form id="room-profile-form" class="room-profile-form">
+          <label class="field-label" for="room-profile-name">New room name</label>
+          <div class="room-profile-add-row">
+            <input id="room-profile-name" class="text-input" name="room-name" maxlength="48" autocomplete="off" required>
+            <button id="add-room-profile" class="button button-secondary" type="submit">Add</button>
+          </div>
+        </form>
+        <label class="field-label room-profile-select-label" for="room-profile-select">Saved room to host</label>
+        <select id="room-profile-select" class="text-input" aria-describedby="room-profile-note"></select>
+        <p id="room-profile-status" class="room-profile-status" role="status" aria-live="polite"></p>
+        <div id="room-profile-list" class="room-profile-list" aria-live="polite">
+          <p class="empty-copy">Loading saved rooms…</p>
+        </div>
+      </section>
+      <span class="field-label">Host room range</span>
+      <div class="room-mode" role="radiogroup" aria-label="Host room range">
+        <label class="mode-option">
+          <input id="room-mode-online" type="radio" name="room-mode" value="online" checked>
+          <span>Across networks</span>
+        </label>
+        <label class="mode-option mode-option-local">
+          <input id="room-mode-nearby" type="radio" name="room-mode" value="nearby" disabled>
+          <span>Nearby · Under construction</span>
+        </label>
+      </div>
+      <p id="room-mode-note" class="mode-note" aria-live="polite">Across networks uses direct WireGuard with a DERP relay fallback.</p>
+      <div class="room-actions">
+        <button id="host-room" class="button button-primary" type="button">Host selected room</button>
+        <button id="camera-toggle" class="button button-secondary" type="button">Enable camera &amp; mic</button>
+      </div>
+      <div class="join-row">
+        <label class="field-label" for="invite-code">Invite code</label>
+        <div class="join-controls">
+          <input id="invite-code" class="text-input code-input" name="invite" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste room invite">
+          <button id="join-room" class="button button-secondary" type="button">Join</button>
+        </div>
+      </div>
+      <div id="room-invite" class="invite-box" hidden>
+        <div class="invite-copy">
+          <span id="invite-label" class="field-label">Share this invite with guests on any network</span>
+          <code id="invite-value"></code>
+        </div>
+        <button id="copy-invite" class="icon-button" type="button" aria-label="Copy room invite" title="Copy invite">Copy</button>
+      </div>
+      <button id="leave-room" class="button leave-button" type="button" hidden>Leave room</button>
+      <p class="network-note"><span class="direct-dot" aria-hidden="true"></span> WireGuard-encrypted video and recordings</p>
+    </section>
+
+    <section class="panel crew-panel" aria-labelledby="crew-heading">
+      <div class="panel-heading compact-heading">
+        <div class="panel-title-group">
+          <img class="panel-mark" src="./fruit/people.png" alt="" aria-hidden="true">
+          <h2 id="crew-heading">Crew &amp; cameras</h2>
+        </div>
+        <span id="peer-count" class="count-badge">0</span>
+      </div>
+      <div id="participants" class="participants" aria-live="polite">
+        <p class="empty-copy">Your crew appears here when they join.</p>
+      </div>
+      <div id="video-grid" class="video-grid">
+        <article id="local-camera-card" class="video-card local-card" data-state="off">
+          <video id="local-preview" autoplay playsinline muted></video>
+          <img id="native-preview" alt="" hidden>
+          <div class="camera-preview-actions">
+            <button id="focus-local-camera" class="icon-button camera-preview-button" type="button" data-icon="right" aria-label="Open your camera full screen" title="Full screen"></button>
+            <button id="open-camera-settings" class="icon-button camera-preview-button" type="button" data-icon="settings" aria-label="Camera settings" aria-haspopup="dialog" aria-controls="camera-settings-dialog" title="Camera settings"></button>
+          </div>
+          <div class="video-caption"><span class="camera-dot"></span><span id="local-camera-label">Your camera · off</span></div>
+        </article>
+      </div>
+    </section>
+
+    <section class="panel files-panel" aria-labelledby="local-files-heading">
+      <div class="panel-heading compact-heading">
+        <div class="panel-title-group">
+          <img class="panel-mark" src="./fruit/folder.png" alt="" aria-hidden="true">
+          <div>
+            <p class="eyebrow">THIS PHONE</p>
+            <h2 id="local-files-heading">My recordings</h2>
+          </div>
+        </div>
+        <span id="local-file-count" class="count-badge">0</span>
+      </div>
+      <div id="local-recordings" class="file-list">
+        <p class="empty-copy">Finished recordings appear here.</p>
+      </div>
+    </section>
+
+    <section class="panel files-panel received-panel" aria-labelledby="received-heading">
+      <div class="panel-heading compact-heading">
+        <div class="panel-title-group">
+          <img class="panel-mark" src="./fruit/receive.png" alt="" aria-hidden="true">
+          <div>
+            <p class="eyebrow">HOST PHONE</p>
+            <h2 id="received-heading">Received recordings</h2>
+          </div>
+        </div>
+        <span id="received-file-count" class="count-badge">0</span>
+      </div>
+      <div id="received-recordings" class="file-list">
+        <p class="empty-copy">Verified guest videos will appear here on the host phone.</p>
+      </div>
+    </section>
+
+  </main>
+  <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-heading">
+    <div class="settings-header">
+      <h2 id="settings-heading">Settings</h2>
+      <button id="close-settings" class="icon-button" type="button" data-icon="back">Done</button>
+    </div>
+    <section class="panel settings-section" aria-labelledby="format-heading">
+      <h2 id="format-heading">Recording quality</h2>
+      <button id="show-camera-settings" class="button button-secondary" type="button" data-icon="camera" aria-haspopup="dialog" aria-controls="camera-settings-dialog">Camera controls</button>
+      <details class="format-comparison">
+        <summary>Compare formats</summary>
+        <p class="file-meta">The same test frame at 240 kb/s. More detail is preserved at your selected bitrate.</p>
+        <div class="format-samples">
+          <figure data-sample-format="h264"><img src="./format-samples/h264.png" loading="lazy" alt="Test frame encoded with H.264"><figcaption>H.264</figcaption></figure>
+          <figure data-sample-format="hevc"><img src="./format-samples/hevc.png" loading="lazy" alt="The same frame encoded with HEVC"><figcaption>HEVC</figcaption></figure>
+          <figure data-sample-format="vp8"><img src="./format-samples/vp8.png" loading="lazy" alt="The same frame encoded with VP8"><figcaption>VP8</figcaption></figure>
+        </div>
+      </details>
+    </section>
+    <section class="panel settings-section icon-packs-panel" aria-labelledby="icon-packs-heading">
+      <h2 id="icon-packs-heading">Icon packs</h2>
+      <div class="icon-pack-controls">
+        <label class="field-label" for="icon-pack-selector">Icon pack</label>
+        <select id="icon-pack-selector" class="text-input">
+          <option value="fruit">Harbor Fruit</option>
+          <option value="fluent-3d">Microsoft Fluent 3D</option>
+          <option value="3dicons">3dicons</option>
+        </select>
+        <button id="add-icon-pack" class="button button-secondary" type="button" data-icon="plus">Add icon pack</button>
+        <input id="icon-pack-file" type="file" accept=".zip,application/zip" hidden>
+      </div>
+      <p id="icon-pack-status" class="file-meta" role="status" hidden></p>
+    </section>
+    <section class="panel settings-section app-updates-panel" aria-labelledby="app-updates-heading">
+      <h2 id="app-updates-heading">App updates</h2>
+      <p class="app-update-version">Installed version <strong id="installed-app-version">Checking…</strong></p>
+      <button id="open-github-releases" class="button button-secondary" type="button" data-icon="receive"
+        data-release-url="https://github.com/bayfitt/castcorder-android/releases">View GitHub releases</button>
+      <p id="app-update-status" class="file-meta app-update-status" role="status" aria-live="polite">
+        Download the APK from GitHub and open it on Android to update Castcorder.
+        Android keeps app data when the release uses Castcorder’s existing signing key.
+      </p>
+    </section>
+  </dialog>
+  <dialog id="camera-settings-dialog" class="settings-dialog camera-settings-dialog" aria-labelledby="camera-settings-heading">
+    <div class="settings-header">
+      <h2 id="camera-settings-heading">Camera settings</h2>
+      <button id="close-camera-settings" class="icon-button" type="button" data-icon="back">Done</button>
+    </div>
+    <div class="camera-settings-fields">
+      <div>
+        <label class="field-label" for="recording-camera">Camera</label>
+        <select id="recording-camera" class="text-input"></select>
+      </div>
+      <div>
+        <label class="field-label" for="recording-mic">Microphone</label>
+        <select id="recording-mic" class="text-input"></select>
+      </div>
+      <div class="range-setting" id="recording-zoom-row" hidden>
+        <label for="recording-zoom">Zoom <output id="recording-zoom-value" for="recording-zoom"></output></label>
+        <input type="range" id="recording-zoom">
+      </div>
+      <div class="range-setting" id="recording-exposure-row" hidden>
+        <label for="recording-exposure">Exposure <output id="recording-exposure-value" for="recording-exposure"></output></label>
+        <input type="range" id="recording-exposure">
+      </div>
+      <div>
+        <label class="field-label" for="recording-fps">Frame rate</label>
+        <select id="recording-fps" class="text-input"></select>
+      </div>
+      <div>
+        <label class="field-label" for="recording-bitrate">Video bitrate</label>
+        <select id="recording-bitrate" class="text-input"></select>
+      </div>
+      <div class="camera-format-field">
+        <label class="field-label" for="recording-format">Standalone format</label>
+        <select id="recording-format" class="text-input"></select>
+      </div>
+    </div>
+    <p class="estimate" id="recording-estimate" aria-live="polite"></p>
+    <p class="file-meta" id="camera-settings-note" hidden>Camera, microphone, and frame rate changes apply when the next capture starts.</p>
+    <p class="file-meta" id="room-format-note">Room clips use WebM with VP8 video and Opus audio when available.</p>
+  </dialog>
+  <dialog id="delete-recording-dialog" class="action-dialog" aria-labelledby="delete-recording-heading">
+    <h2 id="delete-recording-heading">Delete this recording?</h2>
+    <p id="delete-recording-description" class="file-meta"></p>
+    <div class="dialog-actions">
+      <button id="cancel-delete-recording" class="button button-secondary" type="button" data-icon="back">Cancel</button>
+      <button id="confirm-delete-recording" class="button leave-button" type="button" data-icon="delete">Delete</button>
+    </div>
+  </dialog>
+  <dialog id="rename-room-dialog" class="action-dialog" aria-labelledby="rename-room-heading">
+    <form id="rename-room-form">
+      <h2 id="rename-room-heading">Rename saved room</h2>
+      <p id="rename-room-description" class="file-meta"></p>
+      <label class="field-label" for="rename-room-name">Room name</label>
+      <input id="rename-room-name" class="text-input" maxlength="48" autocomplete="off" required>
+      <p id="rename-room-status" class="room-profile-status" role="status" aria-live="polite"></p>
+      <div class="dialog-actions">
+        <button id="cancel-rename-room" class="button button-secondary" type="button" data-icon="back">Cancel</button>
+        <button id="save-rename-room" class="button button-primary" type="submit">Save name</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="delete-room-dialog" class="action-dialog" aria-labelledby="delete-room-heading">
+    <h2 id="delete-room-heading">Delete saved room?</h2>
+    <p id="delete-room-description" class="file-meta"></p>
+    <p id="delete-room-status" class="room-profile-status" role="status" aria-live="polite"></p>
+    <div class="dialog-actions">
+      <button id="cancel-delete-room" class="button button-secondary" type="button" data-icon="back">Cancel</button>
+      <button id="confirm-delete-room" class="button leave-button" type="button" data-icon="delete">Delete room</button>
+    </div>
+  </dialog>
+  <dialog id="recording-preview-dialog" class="recording-preview-dialog" aria-labelledby="recording-preview-heading">
+    <div class="settings-header">
+      <h2 id="recording-preview-heading">Recording</h2>
+      <button id="close-recording-preview" class="icon-button" type="button" data-icon="back">Back</button>
+    </div>
+    <video id="recording-preview" controls playsinline preload="metadata"></video>
+  </dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="./app.mjs"></script>
+  <script type="module" src="./github-updates.mjs"></script>
+  <script type="module" src="./video-stage.mjs"></script>
+  <script type="module" src="./icon-packs.mjs"></script>
+</body>
+</html>

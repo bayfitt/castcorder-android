@@ -1,0 +1,9 @@
+The Castcorder Android launcher icon and bundled fruit mark are cropped and
+resized from `rounded-plus-study.png` in bayfitt/fruit-icon-language at commit
+316bd8a7575559e4d9975b2213d1d1da05a08924:
+
+https://github.com/bayfitt/fruit-icon-language/tree/316bd8a7575559e4d9975b2213d1d1da05a08924
+
+The source asset is distributed under the MIT License. The complete license is
+included as `LICENSE-fruit-icon-language.txt` here and as `fruit/LICENSE` in
+the Android app assets.

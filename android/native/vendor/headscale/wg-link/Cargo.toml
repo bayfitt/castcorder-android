@@ -1,0 +1,9 @@
+[package]
+name = "wg-link"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+boringtun = { version = "0.7.1", default-features = false }
+control-proto = { path = "../control-proto" }

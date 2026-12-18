@@ -1,0 +1,10 @@
+[package]
+name = "control-proto"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+ed25519-dalek = { version = "3", default-features = false, features = ["zeroize"] }
+serde = { version = "1", default-features = false, features = ["derive"] }
+postcard = { version = "1", default-features = false, features = ["alloc"] }

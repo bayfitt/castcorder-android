@@ -1,0 +1,17 @@
+{
+  "name": "AMOLED High Contrast",
+  "background": "#000000",
+  "text_primary": "#FFFFFF",
+  "selection_background": "#200040",
+  "selection_text": "#FFFFFF",
+  "accent_cyan": "#00EAFF",
+  "accent_purple": "#200040",
+  "hover_background": "#001C3D",
+  "text_secondary": "#FFCD42",
+  "accent_red": "#FF7070",
+  "accent_orange": "#FFAA33",
+  "accent_yellow": "#FFDD33",
+  "accent_green": "#70FF9B",
+  "control_orange": "#CA4B00",
+  "control_orange_hover": "#A63D00"
+}

@@ -1,0 +1,5 @@
+/.cache/
+/android/build/
+/android/native/target/
+__pycache__/
+*.apk

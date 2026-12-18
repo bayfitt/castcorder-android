@@ -1,0 +1,57 @@
+[package]
+name = "castcorder-native"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "castcorder-control-stdio"
+path = "src/bin/stdio.rs"
+required-features = ["stdio-runner"]
+
+[features]
+default = []
+stdio-runner = []
+
+[dependencies]
+arti-client = { version = "=0.49.0", default-features = false, features = ["tokio", "rustls", "static-sqlite", "restricted-discovery", "onion-service-client", "vanguards", "keymgr", "experimental-api"] }
+base64 = "0.22"
+control-proto = { path = "vendor/headscale/control-proto" }
+futures-util = { version = "0.3", features = ["sink"] }
+getrandom = "0.4"
+hex = "0.4"
+jni = "0.21"
+nostr = { version = "=0.45.10", default-features = false, features = ["std", "nip59", "os-rng"] }
+postcard = { version = "1", features = ["alloc"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+safelog = "0.10.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+snow = { version = "0.10.3", default-features = false, features = ["std", "use-curve25519", "use-chacha20poly1305", "use-blake2", "use-getrandom"] }
+subtle = "2"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
+tokio-tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots"] }
+tor-cell = { version = "=0.49.0", default-features = false }
+tor-hscrypto = "=0.49.0"
+tor-hsservice = { version = "=0.49.0", default-features = false, features = ["restricted-discovery"] }
+tor-llcrypto = "=0.49.0"
+tor-proto = { version = "=0.49.0", default-features = false, features = ["tokio", "hs-service"] }
+tor-rtcompat = { version = "=0.49.0", default-features = false }
+ts_derp = "=0.7.1"
+ts_http_util = "=0.7.1"
+ts_keys = "=0.7.1"
+url = "2"
+wg-link = { path = "vendor/headscale/wg-link" }
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+
+[profile.release]
+strip = "symbols"
+opt-level = 2
+lto = "thin"
+panic = "abort"
+
