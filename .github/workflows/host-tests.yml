@@ -1,0 +1,39 @@
+name: Host tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  host-tests:
+    name: Web and updater contract tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Run web tests
+        run: node --test android/tests/web/*.test.mjs
+
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install host JSON runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libandroid-json-java
+
+      - name: Run updater parser tests
+        run: bash android/tests/updater/run-tests.sh
